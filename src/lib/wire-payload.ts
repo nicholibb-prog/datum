@@ -21,6 +21,19 @@ export function wirePayload(snap: Snapshot): Partial<Snapshot> {
 }
 
 /**
+ * The server-rendered page carries the same snapshot into the RSC payload.
+ * Items 65/68: `deskOf` (53% of the body) and the drop-ledger record list are
+ * never read by a component, so the first paint shipped 7.4 MB. Same
+ * projection as the poll route, with an empty `deskOf` so the type is intact.
+ */
+export function pagePayload(snap: Snapshot): Snapshot {
+  const payload = wirePayload(snap) as Snapshot;
+  payload.deskOf = [];
+  payload.ledger = { ...snap.ledger, records: [] };
+  return payload;
+}
+
+/**
  * Item 65: Next compresses HTML but not route-handler JSON, so a 5 MB desk went
  * over the wire raw. Gzip here when the client asks (5.1 MB -> ~0.9 MB). The
  * async zlib call keeps the compression off the event loop.

@@ -26,8 +26,8 @@ describe("t2548 operator defaults", () => {
     expect(TRIAGE_PASS_INTERVAL_MAX_MS).toBeLessThan(20 * 60_000);
     expect(OKKIN_RAM_LIMIT_PCT_DEFAULT).toBe(70);
     expect(DEEPSEEK_DAILY_BUDGET_USD_DEFAULT).toBe(0.1);
-    expect(OKKIN_BATCH_SIZE_DEFAULT).toBe(6);
-    expect(OKKIN_COOLDOWN_MS_DEFAULT).toBe(20_000);
+    expect(OKKIN_BATCH_SIZE_DEFAULT).toBe(24);
+    expect(OKKIN_COOLDOWN_MS_DEFAULT).toBe(2_000);
     expect(OKKIN_NUM_CTX_DEFAULT).toBe(2048);
     expect(OKKIN_KEEP_ALIVE_DEFAULT).toBe("60s");
     expect(DEEPSEEK_BATCH_SIZE_DEFAULT).toBe(25);

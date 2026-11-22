@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 
 import type { DropRecord } from "@/lib/drop-log";
 import type { Snapshot } from "@/lib/types";
-import { jsonResponse, wirePayload } from "@/lib/wire-payload";
+import { jsonResponse, pagePayload, wirePayload } from "@/lib/wire-payload";
 
 const record: DropRecord = {
   detail: "rejected",
@@ -64,6 +64,20 @@ describe("events wire payload (items 65/66)", () => {
     wirePayload(snap);
     expect(snap.deskOf).toEqual([]);
     expect(snap.ledger.records).toEqual([record]);
+  });
+
+  it("projects the server-rendered page too (items 65/68)", () => {
+    const snap = snapshot();
+    const heavy = { ...snap, deskOf: [{ ...snap.depth[0]!, id: "desk-row" }] };
+    const payload = pagePayload(heavy);
+    expect(payload.deskOf).toEqual([]);
+    expect(payload.ledger.records).toEqual([]);
+    // Everything the dashboard renders survives the projection.
+    expect(payload.events).toBe(snap.events);
+    expect(payload.depth).toBe(snap.depth);
+    expect(payload.ledger.ingested).toBe(3);
+    // The source snapshot keeps its rows.
+    expect(heavy.deskOf).toHaveLength(1);
   });
 
   it("gzips the body when the client accepts gzip", async () => {

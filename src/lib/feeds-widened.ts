@@ -20,6 +20,7 @@ import type { Layer, OutletClass } from "@/lib/types";
  * https://www.securitycouncilreport.org/feed answers a Cloudflare challenge
  * (403 "Just a moment...") after every retry. Both failed on every poll and
  * spent the retry budget; restore only with a URL that answers 200.
+ * Also retired: hurriyet (200, valid RSS, but the channel has zero <item>s).
  */
 export interface WidenedFeed {
   id: string;
@@ -90,7 +91,6 @@ export const WIDENED_FEEDS: WidenedFeed[] = [
   w("hrw", "Human Rights Watch", "https://www.hrw.org/rss/news", "Human Rights Watch", null, "local_press", 30),
   w("amnesty", "Amnesty International", "https://www.amnesty.org/en/latest/feed/", "Amnesty International", null, "local_press", 30),
   w("khaama", "Khaama Press", "https://www.khaama.com/feed/", "Khaama Press", "AFG", "local_press", 15),
-  w("hurriyet", "Hurriyet Daily News", "https://www.hurriyetdailynews.com/rss", "Hurriyet Daily News", "TUR", "local_press", 15),
 
   // ---- Conflict, sanctions and election trackers (reporting, no corroboration) ----
   w("crisisgroup", "International Crisis Group", "https://www.crisisgroup.org/rss", "International Crisis Group", null, "dataset", 60, "rss", "political", "en", "no"),

@@ -1369,3 +1369,33 @@ function publish(): void {
     console.error(error);
   }
 }
+
+/**
+ * Item: the triage lane failed silently for 27 h. This returns the exact
+ * decision inputs of the scheduler so /api/triage/status can say why no pass
+ * ran (no work, not due, lane in flight, or ledger unreadable) instead of
+ * leaving an operator to infer it from a stale journal.
+ */
+export function triageStatus(now = Date.now()): {
+  deskRows: number;
+  tried: number;
+  hasWork: boolean;
+  due: boolean;
+  intervalMs: number;
+  passAt: number | null;
+  inFlight: boolean;
+  ledger: ReturnType<TriageLedger["counts"]> | null;
+} {
+  const state = bag();
+  state.triage ??= new TriageLedger(triageLedgerPath());
+  return {
+    deskRows: state.deskOf.length,
+    tried: state.okkinTried.size,
+    hasWork: hasTriageWork(state, now),
+    due: triagePassDue(state, now),
+    intervalMs: passIntervalMs(process.env),
+    passAt: state.triagePassAt ?? null,
+    inFlight: Boolean(state.okkinFlight),
+    ledger: state.triage ? state.triage.counts(now) : null,
+  };
+}

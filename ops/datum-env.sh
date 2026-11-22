@@ -64,9 +64,14 @@ if [ -f "$DATUM_DIR/data/OKKIN_PAUSE" ]; then export OLLAMA_HOST=127.0.0.1:9; fi
 export TRIAGE_PASS_INTERVAL_MS=${TRIAGE_PASS_INTERVAL_MS:-900000}
 # Free local sort of every new row: short batches, a 20 s cool-down, 4b model,
 # num_ctx 2048, keep_alive 60s. The lane is skipped above 70% host RAM.
-export OKKIN_BATCH_SIZE=${OKKIN_BATCH_SIZE:-6}
-export OKKIN_COOLDOWN_MS=${OKKIN_COOLDOWN_MS:-20000}
+# 24 rows per call: a 9B model answers 24 numbered rows completely in ~8 s,
+# so a 1.6k-row backlog drains inside one 15-min pass (batch 6 + 20 s cooldown
+# needed 90 min and never finished).
+export OKKIN_BATCH_SIZE=${OKKIN_BATCH_SIZE:-24}
+export OKKIN_COOLDOWN_MS=${OKKIN_COOLDOWN_MS:-2000}
 export OKKIN_NUM_CTX=${OKKIN_NUM_CTX:-2048}
+# 512 tokens: 24 rows x (label + 5-word summary) plus JSON syntax.
+export OKKIN_NUM_PREDICT=${OKKIN_NUM_PREDICT:-512}
 export OKKIN_KEEP_ALIVE=${OKKIN_KEEP_ALIVE:-60s}
 export OKKIN_RAM_LIMIT_PCT=${OKKIN_RAM_LIMIT_PCT:-70}
 # Hard daily DeepSeek cap in USD, Mountain Time day, persisted to data/.
