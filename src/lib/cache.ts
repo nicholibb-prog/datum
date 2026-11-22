@@ -1285,7 +1285,9 @@ export async function readSnapshot(now = Date.now()): Promise<Snapshot> {
   const warm = await readDesk(deskKey(), () => snapshot(now));
   const snap = warm.snapshot;
   const coldMs = warm.coldMs;
-  if (coldMs > COLD_SLOW_MS && !state.synthetic) console.error(`datum snapshot build ${coldMs}ms`);
+  // Item 1: tag the path. A request-path build is the one that delays a page;
+  // the poller's own build is invisible to a reader that serves the old desk.
+  if (coldMs > COLD_SLOW_MS && !state.synthetic) console.error(`datum snapshot build ${coldMs}ms path=request`);
   // t2469: page renders read the desk once a minute; the line said "14m 02s"
   // for ten polls because it was stamped once in 2021-era seconds. Stamp now,
   // and show the slowest source's publish->fetch leg underneath so a stale
@@ -1430,7 +1432,7 @@ async function buildAndPublish(): Promise<void> {
     lap("publishDesk", tPublish);
     publishedVersion = versionAtStart;
     const coldMs = Date.now() - started;
-    if (coldMs > COLD_SLOW_MS) console.error(`datum snapshot build ${coldMs}ms`);
+    if (coldMs > COLD_SLOW_MS) console.error(`datum snapshot build ${coldMs}ms path=poller`);
   } catch (error) {
     console.error(redactError(error));
   }

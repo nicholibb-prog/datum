@@ -1,7 +1,15 @@
 import { afterEach, describe, expect, it } from "vitest";
 
 import { assemble } from "@/lib/assemble";
-import { deskState, markDirty, readDesk, resetDesk, trackFlight } from "@/lib/desk-store";
+import {
+  deskState,
+  markDirty,
+  publishDesk,
+  readDesk,
+  resetDesk,
+  trackFlight,
+  WARM_MAX_AGE_MS,
+} from "@/lib/desk-store";
 import { seedRawItems } from "@/lib/seed-fixture";
 import type { RawItem, Snapshot } from "@/lib/types";
 
@@ -60,22 +68,36 @@ describe("warm snapshot store", () => {
     expect(new Set(reads.map((read) => read.snapshot)).size).toBe(1);
   });
 
-  it("rebuilds once after the poller marks the desk dirty", async () => {
+  it("serves the warm desk through a dirty key; the poller owns the rebuild (item 1)", async () => {
     let builds = 0;
     const build = () => fake(Date.now(), `v${(builds += 1)}`);
     let version = 1;
     const key = (): string => `live:${version}`;
-    await readDesk(key(), build);
-    const stale = await readDesk(key(), build);
-    expect(stale.built).toBe(false);
+    const first = await readDesk(key(), build);
+    const warm = await readDesk(key(), build);
+    expect(warm.built).toBe(false);
+    // A feed refresh bumps the version before the poller has published. A page
+    // request in that window used to build the whole desk (~1.6 s) itself.
     markDirty(true);
     version = 2;
-    const next = await readDesk(key(), build);
-    expect(next.built).toBe(true);
-    expect(next.snapshot.revision).toBe("v2");
-    expect(builds).toBe(2);
-    expect((await readDesk(key(), build)).built).toBe(false);
+    const dirty = await readDesk(key(), build);
+    expect(dirty.built).toBe(false);
+    expect(dirty.snapshot).toBe(first.snapshot);
+    expect(builds).toBe(1);
     expect(deskState().durability).toBe(1);
+  });
+
+  it("rebuilds once when a warm desk is past the age bound (dead poller)", async () => {
+    let builds = 0;
+    const build = () => fake(Date.now(), `v${(builds += 1)}`);
+    publishDesk("live:1", await fake(Date.now() - WARM_MAX_AGE_MS - 1_000, "old"));
+    const next = await readDesk("live:2", build);
+    expect(next.built).toBe(true);
+    expect(next.snapshot.revision).toBe("v1");
+    expect(builds).toBe(1);
+    // After that build the desk is warm again.
+    expect((await readDesk("live:2", build)).built).toBe(false);
+    expect(builds).toBe(1);
   });
 
   it("serves the previous snapshot while a build is in flight (item 1)", async () => {
@@ -95,9 +117,10 @@ describe("warm snapshot store", () => {
     expect(during.snapshot.revision).toBe("v1");
     release();
     await flight;
-    // With nothing in flight a new key builds as a cold read again.
-    const after = await readDesk("live:2", () => fake(Date.now(), "v2"));
-    expect(after.built).toBe(true);
+    // The poller publishes what it built; the next read is warm again.
+    publishDesk("live:2", await fake(Date.now(), "v2"));
+    const after = await readDesk("live:2", () => fake(Date.now(), "cold"));
+    expect(after.built).toBe(false);
     expect(after.snapshot.revision).toBe("v2");
   });
 

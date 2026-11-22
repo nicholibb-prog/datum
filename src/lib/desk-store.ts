@@ -66,20 +66,31 @@ export interface WarmSnapshot {
 }
 
 /**
- * Reads the published snapshot. The poller publishes under the fresh key after
- * every refresh, so a normal request is always a key match and never builds.
- * On a cold start exactly one build runs and all concurrent callers await it.
+ * How old a warm desk may be before a request rebuilds it itself. The poller
+ * owns the rebuild, so this only matters when the poller has stopped making
+ * progress: a desk that has not been published for this long gets one request
+ * build (single-flight, so still one), instead of being served forever.
+ */
+export const WARM_MAX_AGE_MS = 5 * 60_000;
+
+/**
+ * Reads the published snapshot. A warm desk is always served immediately: the
+ * poller publishes under the fresh key after every refresh, and the key can be
+ * one change ahead of the published copy while a feed refresh is running. A
+ * request never pays for that build -- it answers from the previous complete
+ * desk, which is exactly what the poller is about to replace. Only a cold
+ * start, or a desk that has been unpublished past WARM_MAX_AGE_MS, builds in
+ * the request path, and concurrent callers share that one build.
  */
 export async function readDesk(key: string, build: () => Snapshot | Promise<Snapshot>): Promise<WarmSnapshot> {
   const state = store();
-  if (state.snap && state.key === key) return { snapshot: state.snap, built: false, coldMs: 0 };
-  if (state.flight) {
-    // Item 1: a build is chunked now, so it can be in flight while a request
-    // arrives. Serving the previous complete snapshot costs nothing and is
-    // always consistent; only a cold start waits for the build.
-    if (state.snap) return { snapshot: state.snap, built: false, coldMs: 0 };
-    return { snapshot: (await state.flight) as Snapshot, built: true, coldMs: 0 };
+  if (state.snap) {
+    const age = Date.now() - (state.snap.generatedAt ?? 0);
+    if (state.flight || state.key === key || age < WARM_MAX_AGE_MS) {
+      return { snapshot: state.snap, built: false, coldMs: 0 };
+    }
   }
+  if (state.flight) return { snapshot: (await state.flight) as Snapshot, built: true, coldMs: 0 };
   const started = Date.now();
   // The flight is registered synchronously so callers arriving during the
   // first tick join it instead of starting a second build.
