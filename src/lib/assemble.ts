@@ -27,6 +27,22 @@ import { redactUrl } from "@/lib/redact";
 /** Item 1: a build yields every CHUNK rows so no request waits on the whole pass. */
 type Tick = () => void | Promise<void>;
 const CHUNK = 64;
+/**
+ * Item 1: a row-count tick alone made the build slow, not just polite. Each
+ * yield is a trip through the event loop's I/O phases, and on a busy desk that
+ * trip costs tens of milliseconds; ~500 of them stretched a 1.5 s build past
+ * 13 s. Gating the same tick on elapsed synchronous work keeps the stall bound
+ * (the budget) while the number of trips scales with CPU, not row count.
+ */
+const YIELD_BUDGET_MS = 20;
+export function makeTicker(tick: Tick, budgetMs = YIELD_BUDGET_MS): Tick {
+  let last = performance.now();
+  return async () => {
+    if (performance.now() - last < budgetMs) return;
+    await tick();
+    last = performance.now();
+  };
+}
 
 const DAY = 24 * 60 * 60 * 1000;
 const TITLE_WINDOW = 36 * 60 * 60 * 1000;

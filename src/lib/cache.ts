@@ -3,7 +3,7 @@ import { join } from "node:path";
 
 import { unzipSync, strFromU8 } from "fflate";
 
-import { buildDesk } from "@/lib/assemble";
+import { buildDesk, makeTicker } from "@/lib/assemble";
 import { deskKeyState, deskState, markDirty, publishDesk, readDesk, lastPublishedAt, trackFlight } from "@/lib/desk-store";
 import { BROWSER_AGENT, FEEDS, GDELT_INDEX, USER_AGENT, feedTimeoutMs, type Feed } from "@/lib/feeds";
 import { beginHostFetch, finishHostFetch, hostDelayMs, parseRetryAfter, releaseHost, type HostBackoff } from "@/lib/host-backoff";
@@ -732,7 +732,8 @@ function triageMap(state: Bag): Map<string, Classification> {
 
 /** Item 1: yields to the event loop every CHUNK rows (see assemble.ts). */
 const SNAPSHOT_CHUNK = 64;
-const yieldToLoop = (): Promise<void> => new Promise((resolve) => setImmediate(resolve));
+/** Item 1: one time-gated ticker for every phase, so ticks track CPU not rows. */
+const yieldToLoop = makeTicker(() => new Promise<void>((resolve) => setImmediate(resolve)));
 
 export async function snapshot(now = Date.now()): Promise<Snapshot> {
   const state = bag();
@@ -745,7 +746,9 @@ export async function snapshot(now = Date.now()): Promise<Snapshot> {
   const summaries = state.okkinSummaries ?? {};
   const aliases = freshStore().aliases ?? new Map<string, string>();
   const fallback = triageMap(state);
+  const tBuild = Date.now();
   const built = await buildDesk(raw, state.pins, now, state.seen, undefined, fallback, yieldToLoop);
+  if (process.env.DATUM_TIMING) console.error(`    snapshot buildDesk ${Date.now() - tBuild}ms rows=${raw.length}`);
   // No server-side ceiling and no per-outlet cap: the rail carries every
   // anchored event from the last 24h (geo-t2397u).
   const events = built.rail;
@@ -782,9 +785,11 @@ export async function snapshot(now = Date.now()): Promise<Snapshot> {
 
   const pending = state.synthetic ? [] : pendingLabels(state);
   const phase = state.synthetic || (!state.flight && pending.length === 0) ? "settled" : "fetching";
+  const tAnnotate = Date.now();
   const annotatedEvents = await annotateAll(events);
   const annotatedDepth = await annotateAll(depth);
   const annotatedDesk = await annotateAll(built.deskOf);
+  if (process.env.DATUM_TIMING) console.error(`    snapshot annotate ${Date.now() - tAnnotate}ms events=${events.length} depth=${depth.length}`);
   return {
     events: annotatedEvents,
     depth: annotatedDepth,
