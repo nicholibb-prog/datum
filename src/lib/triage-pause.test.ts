@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { expect, it } from "vitest";
 
 import { BudgetGuard } from "@/lib/triage-budget";
 import { runTriageLane } from "@/lib/triage-lane-run";

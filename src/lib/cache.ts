@@ -1,3 +1,6 @@
+import { existsSync } from "node:fs";
+import { join } from "node:path";
+
 import { unzipSync, strFromU8 } from "fflate";
 
 import { buildDesk } from "@/lib/assemble";
@@ -8,7 +11,8 @@ import { ruleTriage } from "@/lib/classify";
 import type { Triage } from "@/lib/okkin";
 import { splitClassifyPass, type SplitPassResult } from "@/lib/split";
 import { splitBag, queuedItems } from "@/lib/split-calls";
-import { splitWindow, type SplitWindow } from "@/lib/split-store";
+import { DISK_CHECK_MS, diskLow, guardDisk } from "@/lib/disk-guard";
+import { splitWindow } from "@/lib/split-store";
 import { TriageLedger } from "@/lib/triage-ledger";
 import { journal } from "@/lib/journal";
 import { passDue } from "@/lib/triage-schedule";
@@ -21,7 +25,7 @@ import { expandPins, mentionUrls, pinsFromExport, type PlacePin } from "@/lib/pi
 import { isSeedMode, seedRawItems } from "@/lib/seed-fixture";
 import type { DropLedger } from "@/lib/drop-log";
 import { markShown, recordPublished, freshStore, freshnessNow } from "@/lib/freshness-store";
-import { nextPollAt, pollIntervalMs } from "@/lib/freshness";
+import { nextPollAt } from "@/lib/freshness";
 import type { FeedHealth, GeoEvent, RawItem, Snapshot } from "@/lib/types";
 import { createHash } from "node:crypto";
 
@@ -237,14 +241,6 @@ function bag(): Bag {
  * has not reached yet) is tagged by the rule classifier instead of being left
  * unclassified, so every row keeps a geo tag, category and summary.
  */
-function annotate(event: GeoEvent, triage: Triage | undefined, summary: string | undefined): GeoEvent {
-  if (triage?.classified) {
-    return { ...event, classification: "okkin", geo: triage.geo, category: triage.category, summary: summary ?? triage.summary };
-  }
-  const rule = ruleTriage(event.title, event.outlet);
-  return { ...event, classification: "rules", geo: rule.geo, category: rule.category, summary: rule.summary };
-}
-
 /** t2469: one badge per row. On boot the annotation map only holds the first
  *  ~275 rows' canonical keys, so the try/catch + regex fallback ran ruleTriage
  *  on thousands of rows per build. Key by the row's own url, then its canonical. */
@@ -389,7 +385,6 @@ function recordFresh(feed: Feed, items: RawItem[], now: number): void {
 
 function recordFreshRows(items: RawItem[], now: number): void {
   const store = freshStore();
-  const aliases = store.aliases ?? (store.aliases = new Map());
   for (const item of items) {
     const parsed = Date.parse(item.seenAt);
     const published = Number.isFinite(parsed) && parsed > 0 && parsed <= now + 1_000 ? parsed : null;
@@ -1041,7 +1036,26 @@ export function startOkkinPass(
  * geo-p95: one slice of the queue, shared by the timer and the drain loop.
  * t2548: with ENSEMBLE_TRIAGE=on this is the cheap pass instead.
  */
+/**
+ * The operator's pause marker was only read when the process started, so a
+ * marker written during a stall did nothing until the next restart. Check it on
+ * every pass instead: the file is one stat, and pausing must take effect now.
+ */
+export function triagePaused(env: Record<string, string | undefined> = process.env): boolean {
+  const dir = (env.DATUM_DIR ?? process.cwd()).trim() || process.cwd();
+  return existsSync(join(dir, "data", "OKKIN_PAUSE")) || diskLow(dir);
+}
+
+/** Item 187: check free space at most every five minutes, from the poll loop. */
+let lastDiskCheck = 0;
+function maybeGuardDisk(now: number): void {
+  if (now - lastDiskCheck < DISK_CHECK_MS) return;
+  lastDiskCheck = now;
+  guardDisk((process.env.DATUM_DIR ?? process.cwd()).trim() || process.cwd());
+}
+
 function startSlice(state: Bag): Promise<void> | null {
+  if (triagePaused()) return null;
   try {
     const items = state.deskOf.map((event) => ({ id: event.id, title: event.title, outlet: event.outlet }));
     // t2560: the ENSEMBLE_TRIAGE cheap pass is the only triage path in the
@@ -1101,7 +1115,9 @@ function followDrain(state: Bag): void {
 }
 
 /** t2468: is there any row an idle pass could still ask a model about? */
-export function hasTriageWork(state: Bag, now = Date.now()): boolean {  const triage = state.triage;
+export function hasTriageWork(state: Bag, now = Date.now()): boolean {
+  if (triagePaused()) return false;
+  const triage = state.triage;
   for (const event of state.deskOf) {
     if (state.okkinTried.has(event.id)) continue;
     if (triage?.holdOff(event.id, now)) continue;
@@ -1180,6 +1196,7 @@ function cheapPass(state: Bag, items: { id: string; title: string; outlet: strin
 }
 
 function kick(now: number): void {
+  maybeGuardDisk(now);
   const state = bag();
   if (state.synthetic) return;
   const due = FEEDS.some((feed) => (state.slots.get(feed.id)?.nextAt ?? 0) <= now) || state.gdeltNextAt <= now;

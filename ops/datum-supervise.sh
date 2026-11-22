@@ -42,6 +42,14 @@ BACKOFF="${DATUM_BACKOFF:-3}"
 BUDGET="${DATUM_BUDGET:-6}"
 SPAN="${DATUM_SPAN:-300}"
 COOL="${DATUM_COOL:-180}"
+# Item 190: silence is the failure mode that hid a 27 h dead lane and four dead
+# feeds. Probe the two cheap JSON routes every ALERT_EVERY healthy probes
+# (6 x 10 s = about a minute) and append any transition line to the supervisor
+# log, which the operator already reads.
+ALERT_EVERY="${DATUM_ALERT_EVERY:-6}"
+ALERT_SCRIPT="$DATUM_DIR/scripts/datum-alert.mjs"
+ALERT_STATE="$DATUM_DIR/data/datum-alert-state.json"
+alert_tick=0
 
 now_ms() { date +%s%3N; }
 stamp() { date -u +"%Y-%m-%dT%H:%M:%SZ"; }
@@ -77,6 +85,21 @@ group_alive() {
   local pg="$1"
   { [ -n "$pg" ] && kill -0 -- "-$pg" 2>/dev/null; } || return 1
   return 0
+}
+
+# Item 190: one line per transition, never per probe. The script is deliberately
+# incapable of failing the supervisor: timeout, missing node and a dead HTTP
+# route all fall through to `true`. Output is appended to the supervisor log so
+# `ops/datum-supervise.sh log` shows ALERT/OK next to restart lines.
+run_alert() {
+  [ -f "$ALERT_SCRIPT" ] || return 0
+  local node="${DATUM_NODE_BIN:-}"
+  [ -n "$node" ] && [ -x "$node" ] || node="$(command -v node 2>/dev/null || true)"
+  [ -n "$node" ] || return 0
+  local line
+  line="$(timeout 20 "$node" "$ALERT_SCRIPT" "http://127.0.0.1:$PORT" "$ALERT_STATE" 2>/dev/null || true)"
+  [ -n "$line" ] || return 0
+  printf '%s\n' "$line" >>"$SUP_LOG"
 }
 
 # Single-instance helpers (geo-fix2). One lock file for `run`, one for the app
@@ -238,6 +261,11 @@ run_loop() {
     case "$code" in
       2*|3*)
         fails=0
+        alert_tick=$((alert_tick + 1))
+        if [ "$ALERT_EVERY" -gt 0 ] && [ "$alert_tick" -ge "$ALERT_EVERY" ]; then
+          alert_tick=0
+          run_alert
+        fi
         sleep "$PROBE_SECS"
         continue
         ;;

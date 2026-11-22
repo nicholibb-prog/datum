@@ -98,3 +98,31 @@ describe("events wire payload (items 65/66)", () => {
     expect(await response.json()).toEqual({ hello: "world" });
   });
 });
+
+describe("ETag / 304 on the poll route (item 69)", () => {
+  it("returns the revision as a strong ETag", async () => {
+    const response = await jsonResponse(new Request("http://127.0.0.1/api/events"), { hello: "world" }, "rev-9");
+    expect(response.headers.get("etag")).toBe('"rev-9"');
+  });
+
+  it("answers 304 with no body when the client already has that revision", async () => {
+    const request = new Request("http://127.0.0.1/api/events", { headers: { "if-none-match": '"rev-9"' } });
+    const response = await jsonResponse(request, { hello: "world" }, "rev-9");
+    expect(response.status).toBe(304);
+    expect(await response.text()).toBe("");
+    expect(response.headers.get("etag")).toBe('"rev-9"');
+  });
+
+  it("accepts a weak tag and a list, and misses a different revision", async () => {
+    const weak = new Request("http://127.0.0.1/api/events", { headers: { "if-none-match": 'W/"rev-8", "rev-9"' } });
+    expect((await jsonResponse(weak, {}, "rev-9")).status).toBe(304);
+    const other = new Request("http://127.0.0.1/api/events", { headers: { "if-none-match": '"rev-8"' } });
+    expect((await jsonResponse(other, {}, "rev-9")).status).toBe(200);
+  });
+
+  it("ignores the tag when the caller has none", async () => {
+    const response = await jsonResponse(new Request("http://127.0.0.1/api/events"), { hello: "world" });
+    expect(response.status).toBe(200);
+    expect(response.headers.get("etag")).toBeNull();
+  });
+});

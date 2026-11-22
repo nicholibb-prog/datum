@@ -7,7 +7,6 @@ import { OKKIN_BACKLOG_CAP } from "@/lib/cache";
 import { TRIAGE_BATCH_MAX } from "@/lib/deepseek-batch";
 
 const lines = readFileSync("data/datum-journal.jsonl", "utf8").split("\n").filter(Boolean).map((l) => JSON.parse(l));
-const boots = new Set<number>();
 const firstAfterBoot = new Set<number>();
 const pass = lines.filter((r, i) => {
   if (r.kind === "boot") return true;

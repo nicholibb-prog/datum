@@ -22,7 +22,6 @@ function clampSeenAt(seenAt: string, now: number): string {
   return new Date(now).toISOString();
 }
 import { canonicalUrl, listedDomain } from "@/lib/url";
-import { recordPublished, freshStore } from "@/lib/freshness-store";
 
 const DAY = 24 * 60 * 60 * 1000;
 const TITLE_WINDOW = 36 * 60 * 60 * 1000;
@@ -179,10 +178,6 @@ interface PreparedSet {
   unusable: { title: string; url: string; outlet: string; reason: "no_title_or_url" }[];
   /** Canonical URLs kept as separate rows because the names clashed on country. */
   splitOverCountry: Set<string>;
-}
-
-function prepare(raw: RawItem[]): Prepared[] {
-  return prepareLedger(raw).items;
 }
 
 export function prepareLedger(raw: RawItem[]): PreparedSet {

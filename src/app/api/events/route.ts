@@ -7,5 +7,8 @@ import { jsonResponse, wirePayload } from "@/lib/wire-payload";
  * ledger record list stays on `/api/ledger?full=1`.
  */
 export async function GET(request: Request) {
-  return jsonResponse(request, wirePayload(await readSnapshot()));
+  const snap = await readSnapshot();
+  // Item 69: the revision changes only when the desk content changes, so an
+  // unchanged poll answers 304 and the 400 KB body never leaves the process.
+  return jsonResponse(request, wirePayload(snap), snap.revision);
 }

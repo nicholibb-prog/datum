@@ -12,7 +12,6 @@
  * drop an item: the item stays in the queue and is retried on the next pass,
  * so once Okkin is reachable again the backlog drains itself.
  */
-import { deepseekConcurrency } from "@/lib/deepseek";
 import { classifyBatched, classifyOne, installedModels, isLocalRequest, okkinCooldownMs, pickModel, triagePrompt, UNCLASSIFIED, type Triage } from "@/lib/okkin";
 import { routeIntent } from "@/lib/route-intent";
 import { splitBag } from "@/lib/split-calls";

@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it } from "vitest";
 
 import { assemble } from "@/lib/assemble";
-import { deskState, markDirty, publishDesk, readDesk, resetDesk } from "@/lib/desk-store";
+import { deskState, markDirty, readDesk, resetDesk } from "@/lib/desk-store";
 import { seedRawItems } from "@/lib/seed-fixture";
 import type { RawItem, Snapshot } from "@/lib/types";
 

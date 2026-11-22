@@ -69,6 +69,9 @@ export function Dashboard({ initial }: { initial: Snapshot }) {
   const [mountedAt] = useState(() => Date.now());
   const [offline, setOffline] = useState(false);
   const misses = useRef(0);
+  // Item 69: remember the last content tag so an unchanged poll costs a 304,
+  // not a 400 KB body every ten seconds.
+  const etag = useRef<string | null>(null);
 
   useEffect(() => {
     // Deferred one tick: setting state synchronously in an effect is the lint
@@ -84,7 +87,19 @@ export function Dashboard({ initial }: { initial: Snapshot }) {
       const controller = new AbortController();
       const cutoff = window.setTimeout(() => controller.abort(), POLL_TIMEOUT_MS);
       try {
-        const response = await fetch("/api/events", { cache: "no-store", signal: controller.signal });
+        const response = await fetch("/api/events", {
+          cache: "no-store",
+          signal: controller.signal,
+          headers: etag.current ? { "if-none-match": etag.current } : undefined,
+        });
+        const tag = response.headers.get("etag");
+        if (tag) etag.current = tag;
+        if (response.status === 304) {
+          // Nothing changed: the same snapshot is still on screen.
+          misses.current = 0;
+          if (!stop) setOffline(false);
+          return "settled";
+        }
         if (!response.ok) {
           misses.current += 1;
           if (!stop && misses.current >= OFFLINE_AFTER_MISSES) setOffline(true);

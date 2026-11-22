@@ -38,7 +38,7 @@ afterEach(() => {
 describe("parallel feed lanes (t2469)", () => {
   it("fetches many feeds in several lanes instead of one line", async () => {
     // Every feed takes 80 ms, so a single lane needs ~1.9 s for 24 feeds.
-    const fetchMock = vi.fn(async (_input: string | URL) => {
+    const fetchMock = vi.fn(async () => {
       await new Promise((resolve) => setTimeout(resolve, 80));
       return new Response(rss("A", "Mon, 15 Nov 2026 11:58:00 GMT"), { status: 200, headers: { etag: '"v1"' } });
     });

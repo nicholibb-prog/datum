@@ -11,6 +11,15 @@ const gzipAsync = promisify(gzip);
  * drop-ledger record list that `/api/ledger` already serves. Project it down to
  * the fields the dashboard renders; server code keeps using the real Snapshot.
  */
+/** If-None-Match is a comma list and may carry a weak `W/` prefix. */
+function matchesEtag(header: string | null, tag: string): boolean {
+  if (!header) return false;
+  return header
+    .split(",")
+    .map((part) => part.trim().replace(/^W\//, ""))
+    .includes(tag);
+}
+
 export function wirePayload(snap: Snapshot): Partial<Snapshot> {
   const payload: Partial<Snapshot> = {
     ...snap,
@@ -38,12 +47,18 @@ export function pagePayload(snap: Snapshot): Snapshot {
  * over the wire raw. Gzip here when the client asks (5.1 MB -> ~0.9 MB). The
  * async zlib call keeps the compression off the event loop.
  */
-export async function jsonResponse(request: Request, value: unknown): Promise<Response> {
+export async function jsonResponse(request: Request, value: unknown, etag?: string | null): Promise<Response> {
+  // Item 69: a poll cycle where nothing changed should cost no body at all.
+  // The desk publishes a content revision, so an ETag built from it is stable.
+  const tag = etag ? `"${etag}"` : null;
+  if (tag && matchesEtag(request.headers.get("if-none-match"), tag)) {
+    return new Response(null, { status: 304, headers: { etag: tag, "cache-control": "no-store" } });
+  }
   const json = JSON.stringify(value);
   const acceptsGzip = /\bgzip\b/i.test(request.headers.get("accept-encoding") ?? "");
   if (!acceptsGzip) {
     return new Response(json, {
-      headers: { "cache-control": "no-store", "content-type": "application/json" },
+      headers: { "cache-control": "no-store", "content-type": "application/json", ...(tag ? { etag: tag } : {}) },
     });
   }
   const zipped = await gzipAsync(Buffer.from(json, "utf8"));
@@ -53,6 +68,7 @@ export async function jsonResponse(request: Request, value: unknown): Promise<Re
       "content-type": "application/json",
       "content-encoding": "gzip",
       vary: "accept-encoding",
+      ...(tag ? { etag: tag } : {}),
     },
   });
 }

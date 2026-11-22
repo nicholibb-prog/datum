@@ -76,8 +76,10 @@ export async function readDesk(key: string, build: () => Snapshot): Promise<Warm
   const started = Date.now();
   // The flight is registered synchronously so callers arriving during the
   // first tick join it instead of starting a second build.
-  let settle = (_value: Snapshot): void => undefined;
-  let fail = (_error: unknown): void => undefined;
+  // Assigned synchronously by the executor below; the assertion keeps the
+  // placeholder closures out of the file (and the lint report).
+  let settle!: (value: Snapshot) => void;
+  let fail!: (error: unknown) => void;
   const flight = new Promise<Snapshot>((resolve, reject) => {
     settle = resolve;
     fail = reject;
