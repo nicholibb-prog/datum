@@ -1458,6 +1458,13 @@ export function triageStatus(now = Date.now()): {
   passAt: number | null;
   inFlight: boolean;
   ledger: ReturnType<TriageLedger["counts"]> | null;
+  /**
+   * The lane's own last-pass record, live from memory. The published snapshot
+   * only carries the pass that was current when it was built, so right after a
+   * restart /api/triage/status used to read model null / classified 0 even
+   * though the lane had answered -- the same shape as the 27 h silent stall.
+   */
+  lastPass: OkkinStatus | null;
 } {
   const state = bag();
   state.triage ??= new TriageLedger(triageLedgerPath());
@@ -1470,5 +1477,6 @@ export function triageStatus(now = Date.now()): {
     passAt: state.triagePassAt ?? null,
     inFlight: Boolean(state.okkinFlight),
     ledger: state.triage ? state.triage.counts(now) : null,
+    lastPass: state.okkin,
   };
 }

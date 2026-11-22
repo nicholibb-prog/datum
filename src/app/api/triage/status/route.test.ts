@@ -15,5 +15,10 @@ describe("GET /api/triage/status", () => {
     for (const key of ["model", "error", "classified", "unclassified", "updatedAt", "rows"]) {
       expect(key in body).toBe(true);
     }
+    // The lane's live last-pass record is part of the scheduler block, so a
+    // just-restarted process does not read as a stalled lane.
+    const scheduler = body.scheduler as Record<string, unknown>;
+    expect("lastPass" in scheduler).toBe(true);
+    expect(typeof scheduler.due).toBe("boolean");
   });
 });

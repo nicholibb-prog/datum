@@ -16,7 +16,10 @@ export async function GET() {
   const paused = ["OKKIN_PAUSE", "OKKIN_PAUSE.txt", "OKKIN_PAUSE.json"].some((name) =>
     existsSync(join(dir, "data", name)),
   );
-  const okkin = snap?.okkin ?? null;
+  const scheduler = triageStatus();
+  // The live last-pass record first; the published snapshot is the fallback for
+  // a process that has just booted and has not run a pass yet.
+  const okkin = scheduler.lastPass ?? snap?.okkin ?? null;
   return Response.json(
     {
       ok: true,
@@ -31,7 +34,7 @@ export async function GET() {
       updatedAt: okkin?.updatedAt ?? null,
       rows: snap ? snap.events.length + snap.depth.length : 0,
       // Why the last pass did or did not start.
-      scheduler: triageStatus(),
+      scheduler,
     },
     { headers: { "cache-control": "no-store", "x-datum-triage": "1" } },
   );
