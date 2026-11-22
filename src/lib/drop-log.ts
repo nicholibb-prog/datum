@@ -1,5 +1,7 @@
 import { createHash } from "node:crypto";
 
+import { redactUrl } from "@/lib/redact";
+
 import type { RawItem } from "@/lib/types";
 
 /**
@@ -154,7 +156,10 @@ export class Ledger {
   private rejectedRowTotal = 0;
 
   private push(record: DropRecord): void {
-    if (this.records.length < LEDGER_CAPACITY) this.records.push(record);
+    // Item 176: every recorded row goes through here, so this is the one place
+    // that has to strip credentials out of a stored URL. Counts are untouched.
+    const safe = record.url ? { ...record, url: redactUrl(record.url) } : record;
+    if (this.records.length < LEDGER_CAPACITY) this.records.push(safe);
   }
 
   finish(): DropLedger {

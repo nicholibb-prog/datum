@@ -33,7 +33,9 @@ function underLimit(key: string, now: number): boolean {
 /** Item 180: only the desk's own page may mint a cookie. */
 function originOk(request: Request): boolean {
   const port = new URL(request.url).port || "80";
-  return sameOriginRequest(request.headers, port);
+  // Item 174: with DASH_TOKEN set, a browser page always sends Sec-Fetch-Site,
+  // so a request without it is not the desk's own page.
+  return sameOriginRequest(request.headers, port, Boolean((process.env.DASH_TOKEN ?? "").trim()));
 }
 
 /** Item 173: mark the cookie Secure behind TLS, not only under NODE_ENV. */

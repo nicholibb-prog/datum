@@ -67,3 +67,21 @@ describe("summarize same-origin gate", () => {
     vi.unstubAllGlobals();
   });
 });
+
+describe("absent Sec-Fetch-Site once an auth value is configured (item 174)", () => {
+  it("is refused in strict mode, because a browser page always sends it", () => {
+    expect(sameOriginRequest(headers({}), PORT, true)).toBe(false);
+  });
+
+  it("still passes in the loopback/no-auth mode so bare curl keeps working", () => {
+    expect(sameOriginRequest(headers({}), PORT, false)).toBe(true);
+  });
+
+  it("a real Origin passes in either mode, and cross-site never does", () => {
+    const same = headers({ origin: `http://127.0.0.1:${PORT}` });
+    expect(sameOriginRequest(same, PORT, true)).toBe(true);
+    expect(sameOriginRequest(headers({ "sec-fetch-site": "cross-site" }), PORT, true)).toBe(false);
+    expect(sameOriginRequest(headers({ "sec-fetch-site": "same-site" }), PORT, true)).toBe(false);
+    expect(sameOriginRequest(headers({ "sec-fetch-site": "same-origin" }), PORT, true)).toBe(true);
+  });
+});

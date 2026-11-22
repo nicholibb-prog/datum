@@ -98,6 +98,20 @@ describe("drop ledger: ingest = shown + duplicate + rejected(reason)", () => {
     expect(desk.rail.filter((event) => event.title.includes("grid site")).length).toBe(140);
   });
 
+  it("redacts credentials in a recorded URL without changing the counts (item 176)", () => {
+    resetPermanent();
+    const raw = [
+      row({ title: "Russian shelling kills 3 in Kharkiv, Ukraine says", url: "https://user:pw@www.bbc.co.uk/news/a-kharkiv?token=abc123&id=1" }),
+      row({ title: "Russian shelling kills 3 in Kharkiv, Ukraine says", url: "https://www.bbc.co.uk/news/a-kharkiv?token=abc123&id=1" }),
+    ];
+    const desk = buildDesk(raw, [], NOW);
+    expectBalanced(desk.ledger, raw.length);
+    for (const record of desk.ledger.records) {
+      expect(record.url).not.toContain("abc123");
+      expect(record.url).not.toContain("pw@");
+    }
+  });
+
   it("still balances when Okkin is down, and marks items unclassified", async () => {
     const down = (async () => {
       throw new Error("connection refused");

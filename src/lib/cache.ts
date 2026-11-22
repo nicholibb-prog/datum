@@ -15,6 +15,7 @@ import { DISK_CHECK_MS, diskLow, guardDisk } from "@/lib/disk-guard";
 import { splitWindow } from "@/lib/split-store";
 import { TriageLedger } from "@/lib/triage-ledger";
 import { journal } from "@/lib/journal";
+import { redactError, redactText } from "@/lib/redact";
 import { passDue } from "@/lib/triage-schedule";
 import { passIntervalMs } from "@/lib/triage-lane-config";
 import { ensembleTriageOn, passLine, runCheapPass } from "@/lib/triage-pass";
@@ -461,7 +462,8 @@ async function refreshFeed(feed: Feed, now: number): Promise<void> {
       modified: response.modified ?? slot.modified,
     });
   } catch (error) {
-    const message = error instanceof Error ? error.name === "TimeoutError" ? "timeout" : error.message.slice(0, 80) : "failed";
+    // Item 176: an upstream error can quote the request URL (and its query).
+    const message = error instanceof Error ? error.name === "TimeoutError" ? "timeout" : redactText(error.message).slice(0, 120) : "failed";
     bag().slots.set(feed.id, { ...slot, nextAt: hostRetry(feed.url, now, 15 * 60_000), error: message });  }
 }
 
@@ -578,7 +580,7 @@ async function refreshGdelt(now: number): Promise<void> {
     state.gdeltNextAt = now + 15 * 60_000;
     state.gdeltError = null;
   } catch (error) {
-    state.gdeltError = error instanceof Error ? error.message.slice(0, 80) : "failed";
+    state.gdeltError = error instanceof Error ? redactText(error.message).slice(0, 120) : "failed";
     state.gdeltNextAt = hostRetry(GDELT_INDEX, now, 15 * 60_000);
   }
 }
@@ -989,7 +991,7 @@ export function startOkkinPass(
       state.okkin = {
         ran: result.ran,
         model: result.model,
-        error: result.error,
+        error: result.error ? redactText(result.error) : null,
         classified: result.classified,
         unclassified: result.unclassified,
         itemsPerMinute: Math.round(((result.classified / Math.max(1, result.tookMs)) * 60_000) * 10) / 10,
@@ -1024,7 +1026,7 @@ export function startOkkinPass(
       journal("pass", { offered: offered.length, deepseek: result.deepseek, okkin: result.okkin, fallback: result.fallback, retry: retry.length, fresh: fresh.length, leftover: leftovers, skip: items.length - eligible.length, took: result.tookMs, asked: result.asked?.length ?? 0, askedAt: result.askedAt ?? null });
     })
     .catch((error: unknown) => {
-      console.error(error);
+      console.error(redactError(error));
     })
     .finally(() => {
       bag().okkinFlight = null;
@@ -1066,7 +1068,7 @@ function startSlice(state: Bag): Promise<void> | null {
     if (ensembleTriageOn()) return cheapPass(state, items);
     return startOkkinPass(items, undefined, undefined, false) ?? null;
   } catch (error) {
-    console.error("datum okkin pass failed to start", error);
+    console.error("datum okkin pass failed to start", redactError(error));
     return null;
   }
 }
@@ -1095,7 +1097,7 @@ function drain(state: Bag): void {
     return;
   }
   state.okkinFlight = flight
-    .catch((error: unknown) => console.error(error))
+    .catch((error: unknown) => console.error(redactError(error)))
     .finally(() => {
       bag().okkinFlight = null;
       // Another slice only if the pass left work; otherwise idle.
@@ -1157,7 +1159,7 @@ function cheapPass(state: Bag, items: { id: string; title: string; outlet: strin
       state.okkin = {
         ran: run.okkin.ran,
         model: run.okkin.model,
-        error: run.okkin.error ?? run.deepseek.reason,
+        error: redactText(run.okkin.error ?? run.deepseek.reason ?? "") || null,
         classified: run.sortedLocally,
         unclassified: run.waiting,
         itemsPerMinute: run.sortedLocally,
@@ -1188,7 +1190,7 @@ function cheapPass(state: Bag, items: { id: string; title: string; outlet: strin
       }
     })
     .catch((error: unknown) => {
-      console.error("datum cheap pass failed", error);
+      console.error("datum cheap pass failed", redactError(error));
     })
     .finally(() => {
       bag().okkinFlight = null;
@@ -1226,7 +1228,7 @@ function kick(now: number): void {
       state.okkinFlight = startSlice(state) ?? state.okkinFlight;
       followDrain(state);
     })
-    .catch((error) => console.error(error))
+    .catch((error) => console.error(redactError(error)))
     .finally(() => {
       bag().flight = null;
     });
@@ -1383,7 +1385,7 @@ function publish(): void {
     const coldMs = Date.now() - started;
     if (coldMs > COLD_SLOW_MS) console.error(`datum snapshot build ${coldMs}ms`);
   } catch (error) {
-    console.error(error);
+    console.error(redactError(error));
   }
 }
 

@@ -11,7 +11,17 @@ function parse(origin: string): URL | null {
   }
 }
 
-export function sameOriginRequest(headers: Headers, port: string): boolean {
+export function sameOriginRequest(
+  headers: Headers,
+  port: string,
+  /**
+   * Item 174: when an auth value is configured, an absent Sec-Fetch-Site is not
+   * evidence of a same-origin browser caller -- it is a non-browser request
+   * carrying no metadata at all. Require the header in that mode; with no auth
+   * value configured the desk is loopback-only and the bare-curl runbook stays.
+   */
+  requireFetchMetadata = false,
+): boolean {
   const origin = headers.get("origin");
   const site = (headers.get("sec-fetch-site") ?? "").toLowerCase();
 
@@ -23,9 +33,9 @@ export function sameOriginRequest(headers: Headers, port: string): boolean {
   }
 
   // No usable Origin: fall back to fetch metadata. same-origin and none pass;
-  // cross-site and same-site do not. An absent header (plain curl) still passes
-  // so the loopback runbook keeps working, but it cannot come from a browser
-  // page because browsers always send Sec-Fetch-Site on POST.
+  // cross-site and same-site do not. An absent header is a non-browser caller:
+  // it passes only while no auth value is configured (item 174).
   if (site === "cross-site" || site === "same-site") return false;
-  return site === "same-origin" || site === "none" || site === "";
+  if (site === "") return !requireFetchMetadata;
+  return site === "same-origin" || site === "none";
 }

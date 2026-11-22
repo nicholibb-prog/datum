@@ -22,6 +22,7 @@ function clampSeenAt(seenAt: string, now: number): string {
   return new Date(now).toISOString();
 }
 import { canonicalUrl, listedDomain } from "@/lib/url";
+import { redactUrl } from "@/lib/redact";
 
 const DAY = 24 * 60 * 60 * 1000;
 const TITLE_WINDOW = 36 * 60 * 60 * 1000;
@@ -636,7 +637,7 @@ function locate(raw: RawItem[], pins: PlacePin[]): Permanent {
     else orphans.push({ outlet: row.outlet, url });
   }
   if (orphans.length > 0) {
-    for (const row of orphans.slice(0, 20)) console.error(`datum ledger lost row outlet=${row.outlet} url=${row.url}`);
+    for (const row of orphans.slice(0, 20)) console.error(`datum ledger lost row outlet=${row.outlet} url=${redactUrl(row.url)}`);
     if (orphans.length > 20) console.error(`datum ledger lost ${orphans.length - 20} more rows (first 20 above)`);
   }
   const census: Accounting = {
