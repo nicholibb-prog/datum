@@ -16,22 +16,22 @@ function rowsAt(seenAt: string): RawItem[] {
 }
 
 describe("rail future clamp", () => {
-  it("clamps a stamp ahead of the snapshot clock to now", () => {
+  it("clamps a stamp ahead of the snapshot clock to now", async () => {
     const future = new Date(NOW + 15 * 60_000).toISOString();
-    const events = assemble(rowsAt(future), [], NOW);
+    const events = await assemble(rowsAt(future), [], NOW);
     expect(events.length).toBeGreaterThan(0);
     for (const e of events) expect(e.seenAt).toBe(new Date(NOW).toISOString());
   });
 
-  it("leaves past and present stamps untouched", () => {
+  it("leaves past and present stamps untouched", async () => {
     const past = new Date(NOW - 60 * 60_000).toISOString();
-    const events = assemble(rowsAt(past), [], NOW);
+    const events = await assemble(rowsAt(past), [], NOW);
     expect(events.length).toBeGreaterThan(0);
     for (const e of events) expect(e.seenAt).toBe(past);
   });
 
-  it("never sorts a clamped row above the clock", () => {
-    const events = assemble(rowsAt(new Date(NOW + 900_000).toISOString()), [], NOW);
+  it("never sorts a clamped row above the clock", async () => {
+    const events = await assemble(rowsAt(new Date(NOW + 900_000).toISOString()), [], NOW);
     expect(events.length).toBeGreaterThan(0);
     for (const e of events) expect(Date.parse(e.seenAt)).toBeLessThanOrEqual(NOW);
   });

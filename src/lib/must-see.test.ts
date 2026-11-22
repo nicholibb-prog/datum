@@ -24,12 +24,12 @@ function item(overrides: Partial<RawItem> & Pick<RawItem, "title" | "url">): Raw
 }
 
 describe("material rules", () => {
-  it("flags a fatality title and seals it only when two listed outlets carry it", () => {
+  it("flags a fatality title and seals it only when two listed outlets carry it", async () => {
     const title = "Russian bombing kills 26 people at Ukraine aid centre, Kyiv says";
     expect(reasonsFromTitle(title)).toContain("reported_fatalities");
-    const alone = assemble([item({ title, url: "https://www.bbc.co.uk/news/articles/one" })], [], NOW);
+    const alone = await assemble([item({ title, url: "https://www.bbc.co.uk/news/articles/one" })], [], NOW);
     expect(alone[0]?.mustSee).toBe(false);
-    const paired = assemble(
+    const paired = await assemble(
       [
         item({ title, url: "https://www.bbc.co.uk/news/articles/one" }),
         item({
@@ -48,8 +48,8 @@ describe("material rules", () => {
     expect(paired[0]?.corroboration).toBe("multi");
   });
 
-  it("keeps an OFAC notice from an official source on the rail, sealed only with a desk or a place", () => {
-    const events = assemble(
+  it("keeps an OFAC notice from an official source on the rail, sealed only with a desk or a place", async () => {
+    const events = await assemble(
       [
         item({
           title: "Notice of OFAC Sanctions Action",
@@ -70,8 +70,8 @@ describe("material rules", () => {
     expect(events[0]?.officialAnchor).toBe(true);
   });
 
-  it("keeps a single-source fatality and drops soft news", () => {
-    const gaza = assemble(
+  it("keeps a single-source fatality and drops soft news", async () => {
+    const gaza = await assemble(
       [item({ title: "Four killed in Gaza after an embankment collapsed onto tents", url: "https://www.bbc.co.uk/news/articles/gaza-toll" })],
       [],
       NOW,
@@ -80,7 +80,7 @@ describe("material rules", () => {
     expect(gaza[0]?.mustSee).toBe(false);
     expect(gaza[0]?.mentionedIso3).toContain("PSE");
     expect(gaza[0]?.themes).toContain("levant_iran");
-    const soft = assemble(
+    const soft = await assemble(
       [item({ title: "Cruise ship pianist rescued from the Pacific", url: "https://www.bbc.co.uk/news/articles/pianist" })],
       [],
       NOW,
@@ -88,17 +88,17 @@ describe("material rules", () => {
     expect(soft).toHaveLength(0);
   });
 
-  it("seals Turkey, Kushner, and Taiwan only when two listed outlets carry the desk", () => {
+  it("seals Turkey, Kushner, and Taiwan only when two listed outlets carry the desk", async () => {
     const titles = [
       ["Turkey and NATO hold Black Sea military talks", "turkey_nato_black_sea"],
       ["Jared Kushner envoy discusses the Abraham Accords", "kushner_public"],
       ["Taiwan Strait PLA drills near Taipei", "taiwan_strait"],
     ] as const;
     for (const [title, desk] of titles) {
-      const alone = assemble([item({ title, url: "https://www.bbc.co.uk/news/articles/desk-one" })], [], NOW);
+      const alone = await assemble([item({ title, url: "https://www.bbc.co.uk/news/articles/desk-one" })], [], NOW);
       expect(alone[0]?.themes).toContain(desk);
       expect(alone[0]?.mustSee).toBe(false);
-      const paired = assemble(
+      const paired = await assemble(
         [
           item({ title, url: "https://www.bbc.co.uk/news/articles/desk-one" }),
           item({
@@ -116,9 +116,9 @@ describe("material rules", () => {
     }
   });
 
-  it("does not treat a nuclear-family phrase as a nuclear event", () => {
+  it("does not treat a nuclear-family phrase as a nuclear event", async () => {
     expect(reasonsFromTitle("The nuclear family remains a polling topic")).not.toContain("nuclear_or_radiological");
-    const events = assemble(
+    const events = await assemble(
       [
         item({
           title: "Bureau of Industry and Security issues an export control rule for NVIDIA chips",
@@ -135,7 +135,7 @@ describe("material rules", () => {
     expect(events[0]?.themes).toContain("semiconductors");
   });
 
-  it("states the seal gate without a verdict on the claim", () => {
+  it("states the seal gate without a verdict on the claim", async () => {
     expect(
       sealFacts({ reasons: ["reported_fatalities"], official: false, domainCount: 1, dataset: false, mustSee: false }),
     ).toBe("Fatalities reported. 1 listed domain. A seal needs an official record, two listed domains, or a dataset alert.");

@@ -24,6 +24,10 @@ function clampSeenAt(seenAt: string, now: number): string {
 import { canonicalUrl, listedDomain } from "@/lib/url";
 import { redactUrl } from "@/lib/redact";
 
+/** Item 1: a build yields every CHUNK rows so no request waits on the whole pass. */
+type Tick = () => void | Promise<void>;
+const CHUNK = 64;
+
 const DAY = 24 * 60 * 60 * 1000;
 const TITLE_WINDOW = 36 * 60 * 60 * 1000;
 const CLUSTER_WINDOW = 12 * 60 * 60 * 1000;
@@ -181,7 +185,7 @@ interface PreparedSet {
   splitOverCountry: Set<string>;
 }
 
-export function prepareLedger(raw: RawItem[]): PreparedSet {
+export async function prepareLedger(raw: RawItem[], tick?: Tick): Promise<PreparedSet> {
   const timing = Boolean(process.env.DATUM_TIMING);
   const marks: Record<string, number> = {};
   const mark = (name: string) => { if (timing) marks[name] = performance.now(); };
@@ -207,7 +211,9 @@ export function prepareLedger(raw: RawItem[]): PreparedSet {
   // they are not duplicates, so without this counter they vanish from the
   // ledger (the 1,000-row ledger gap). Every one is logged by reason.
   const unusable: { title: string; url: string; outlet: string; reason: "no_title_or_url" }[] = [];
+  let scanned = 0;
   for (const item of raw) {
+    if (tick && (scanned += 1) % CHUNK === 0) await tick();
     const title = sanitizeTitle(item.title);
     const canonical = canonicalUrl(item.url);
     if (!title || !canonical) {
@@ -257,7 +263,9 @@ export function prepareLedger(raw: RawItem[]): PreparedSet {
   // closed prefix once. The scan used to start at 0 for every row, which made
   // the whole pass quadratic in the number of retained rows.
   let firstOpen = 0;
+  let scannedGroups = 0;
   for (const item of sorted) {
+    if (tick && (scannedGroups += 1) % CHUNK === 0) await tick();
     // Original rule: the first surviving group in time order wins.
     let index = -1;
     let splitWith: Prepared | null = null;
@@ -325,6 +333,17 @@ function allowedDomain(url: string, outlet: string): string | null {
   return listedDomain(url, outlet);
 }
 
+/** A prepared row with its place/desk resolution (item 52: one pass, one type). */
+interface Located {
+  item: Prepared;
+  names: string[];
+  lat: number | null;
+  lon: number | null;
+  locationName: string | null;
+  country: string | null;
+  officialAnchor: boolean;
+}
+
 interface Permanent {
   events: GeoEvent[];
   duplicates: DuplicateRecord[];
@@ -347,21 +366,33 @@ interface Permanent {
  * against the exact raw/pin arrays instead of re-running the O(n^2) cluster.
  */
 const PERMANENT_SLOTS = 4;
-const permanent = new Map<string, Permanent>();
+// A slot holds the in-flight promise too, so two callers asking for the same
+// seed join one build instead of racing two.
+const permanent = new Map<string, Permanent | Promise<Permanent>>();
 
 export function resetPermanent(): void {
   permanent.clear();
 }
 
-function permanentFor(raw: RawItem[], pins: PlacePin[], seed?: string): Permanent {
+async function permanentFor(raw: RawItem[], pins: PlacePin[], seed?: string, tick?: Tick): Promise<Permanent> {
   // Only an explicit caller-supplied seed is memoised; ad-hoc callers (tests,
   // one-off assembles) always get a fresh build.
   if (seed) {
     const hit = permanent.get(seed);
     if (hit) return hit;
-    return remember(locate(raw, pins), seed);
+    const flight = locate(raw, pins, tick);
+    permanent.set(seed, flight);
+    trimPermanent();
+    try {
+      const result = await flight;
+      permanent.set(seed, result);
+      return result;
+    } catch (error) {
+      permanent.delete(seed);
+      throw error;
+    }
   }
-  return locate(raw, pins);
+  return locate(raw, pins, tick);
 }
 
 function parent(ids: number[], index: number): number {
@@ -370,10 +401,10 @@ function parent(ids: number[], index: number): number {
   return cursor;
 }
 
-function locate(raw: RawItem[], pins: PlacePin[]): Permanent {
+async function locate(raw: RawItem[], pins: PlacePin[], tick?: Tick): Promise<Permanent> {
   const T0 = process.hrtime.bigint();
   const lap = (name: string) => { if (process.env.DATUM_TIMING) console.error(`  locate ${name} ${Number(process.hrtime.bigint() - T0) / 1e6}ms`); };
-  const set = prepareLedger(raw);
+  const set = await prepareLedger(raw, tick);
   lap("prepare");
   const prepared = set.items;
   const duplicates: DuplicateRecord[] = [];
@@ -432,7 +463,11 @@ function locate(raw: RawItem[], pins: PlacePin[]): Permanent {
     }
   }
 
-  const named = prepared.map((item) => mentionCountries(item.title));
+  const named: string[][] = [];
+  for (let i = 0; i < prepared.length; i += 1) {
+    if (tick && i % CHUNK === 0) await tick();
+    named.push(mentionCountries(prepared[i]!.title));
+  }
   lap("named");
 
   const pinByUrl = new Map<string, PlacePin[]>();
@@ -444,7 +479,10 @@ function locate(raw: RawItem[], pins: PlacePin[]): Permanent {
     pinByUrl.set(key, list);
   }
 
-  const located = prepared.map((item, index) => {
+  const located: Located[] = [];
+  for (let index = 0; index < prepared.length; index += 1) {
+    if (tick && index % CHUNK === 0) await tick();
+    const item = prepared[index]!;
     const names = named[index] ?? [];
     let lat = item.lat;
     let lon = item.lon;
@@ -463,8 +501,8 @@ function locate(raw: RawItem[], pins: PlacePin[]): Permanent {
     }
     if (!country && names.length === 1) country = names[0] ?? null;
     const officialAnchor = names.length === 0 && !country && item.outletClass === "official" && Boolean(item.outletCountry);
-    return { item, names, lat, lon, locationName, country, officialAnchor };
-  });
+    located.push({ item, names, lat, lon, locationName, country, officialAnchor });
+  }
 
 
   lap("located");
@@ -472,6 +510,7 @@ function locate(raw: RawItem[], pins: PlacePin[]): Permanent {
   // The rows are sorted by time; only pairs inside the 12 h window can ever
   // pass clusterKey, so scan that window instead of the whole square.
   for (let i = 0; i < located.length; i += 1) {
+    if (tick && i % CHUNK === 0) await tick();
     const left = located[i]!;
     const leftAt = rowTokens(left.item).at;
     for (let j = i + 1; j < located.length; j += 1) {
@@ -492,7 +531,10 @@ function locate(raw: RawItem[], pins: PlacePin[]): Permanent {
     members.set(root, list);
   });
 
-  const events: GeoEvent[] = located.map((row, index) => {
+  const events: GeoEvent[] = [];
+  for (let index = 0; index < located.length; index += 1) {
+    if (tick && index % CHUNK === 0) await tick();
+    const row = located[index]!;
     const root = parent(ids, index);
     const group = members.get(root) ?? [index];
     const sources: EventSource[] = [];
@@ -530,7 +572,7 @@ function locate(raw: RawItem[], pins: PlacePin[]): Permanent {
     const id = hashId(row.item.canonical);
     const triage = row.item.triage;
     const classification: Classification = triage ? (triage.classified ? "okkin" : "rules") : "unclassified";
-    return {
+    events.push({
       id,
       title: row.item.title,
       url: row.item.url,
@@ -556,8 +598,8 @@ function locate(raw: RawItem[], pins: PlacePin[]): Permanent {
       category: triage?.category,
       summary: triage?.summary,
       classification,
-    };
-  });
+    });
+  }
 
   // geo-fix2 (t2390u): this loop used to run twice (once over `prepared.find`,
   // once over `byId`) and pushed the same rejection into the ledger twice, so
@@ -686,15 +728,13 @@ function locate(raw: RawItem[], pins: PlacePin[]): Permanent {
   };
 }
 
-/** Memoises a completed locate() under the poller's slot key. */
-function remember(result: Permanent, key: string): Permanent {
-  permanent.set(key, result);
+/** Keeps the memo at PERMANENT_SLOTS entries, oldest first. */
+function trimPermanent(): void {
   while (permanent.size > PERMANENT_SLOTS) {
     const oldest = permanent.keys().next().value;
     if (oldest == null) break;
     permanent.delete(oldest);
   }
-  return result;
 }
 
 /** Anchored by place/desk, or called geopolitical by Okkin / the rule fallback. */
@@ -710,24 +750,29 @@ export interface Desk {
   ledger: DropLedger;
 }
 
-export function buildDesk(
+export async function buildDesk(
   raw: RawItem[],
   pins: PlacePin[],
   now: number,
   prevFirstSeen?: Map<string, number>,
   memoSeed?: string,
-  annotations?: Map<string, Classification>,): Desk {
+  annotations?: Map<string, Classification>,
+  tick?: Tick,
+): Promise<Desk> {
   const start = process.hrtime.bigint();
   // t2397: the classifier's calls are part of the build, not a decoration on
   // the rail, so a row's verdict can keep it (or reject it) and every row is
-  // processed by Okkin or by the rule fallback, never by neither.
-  const triaged: RawItem[] = annotations?.size
-    ? raw.map((item) => {
-        const classification = annotations.get(hashId(canonicalUrl(item.url) || item.url));
-        return { ...item, triage: triageFor(item, classification) };
-      })
-    : raw.map((item) => ({ ...item, triage: triageFor(item) }));
-  const permanent = permanentFor(triaged, pins, memoSeed);
+  // processed by Okkin or by the rule fallback, never by neither. Item 1: this
+  // loop is the largest single phase (~205 ms at 4.4k), so it yields too.
+  const anon = annotations?.size ? annotations : null;
+  const triaged: RawItem[] = [];
+  for (let i = 0; i < raw.length; i += 1) {
+    if (tick && i % CHUNK === 0) await tick();
+    const item = raw[i]!;
+    const classification = anon?.get(hashId(canonicalUrl(item.url) || item.url));
+    triaged.push({ ...item, triage: triageFor(item, classification) });
+  }
+  const permanent = await permanentFor(triaged, pins, memoSeed, tick);
   const tLocate = process.hrtime.bigint();
   const events = permanent.events.map((event) => ({
     ...event,
@@ -808,12 +853,13 @@ function ledgerFor(ingested: number, deskOf: GeoEvent[], permanent: Permanent): 
   return { ...summary, reconciled: reconcile(ingested, summary.shown, summary.duplicates, summary.rejected) && census.reconciled };
 }
 
-export function assemble(
+export async function assemble(
   raw: RawItem[],
   pins: PlacePin[],
   now: number,
   prevFirstSeen?: Map<string, number>,
   memoSeed?: string,
-): GeoEvent[] {
-  return buildDesk(raw, pins, now, prevFirstSeen, memoSeed).rail;
+  tick?: Tick,
+): Promise<GeoEvent[]> {
+  return (await buildDesk(raw, pins, now, prevFirstSeen, memoSeed, undefined, tick)).rail;
 }

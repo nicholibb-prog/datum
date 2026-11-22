@@ -1,13 +1,13 @@
 import { afterEach, describe, expect, it } from "vitest";
 
 import { assemble } from "@/lib/assemble";
-import { deskState, markDirty, readDesk, resetDesk } from "@/lib/desk-store";
+import { deskState, markDirty, readDesk, resetDesk, trackFlight } from "@/lib/desk-store";
 import { seedRawItems } from "@/lib/seed-fixture";
 import type { RawItem, Snapshot } from "@/lib/types";
 
-function fake(now: number, tag: string): Snapshot {
+async function fake(now: number, tag: string): Promise<Snapshot> {
   return {
-    events: assemble(seedRawItems(now), [], now),
+    events: await assemble(seedRawItems(now), [], now),
     depth: [],
     fetchedAt: now,
     stale: false,
@@ -78,11 +78,34 @@ describe("warm snapshot store", () => {
     expect(deskState().durability).toBe(1);
   });
 
-  it("clones firstSeen per build while reusing the clustering memo", () => {
+  it("serves the previous snapshot while a build is in flight (item 1)", async () => {
+    let release = (): void => undefined;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const first = await readDesk("live:1", () => fake(Date.now(), "v1"));
+    // A publisher registers in the one flight slot, then waits.
+    const flight = trackFlight(async () => {
+      await gate;
+      return fake(Date.now(), "v2");
+    });
+    const during = await readDesk("live:2", () => fake(Date.now(), "cold"));
+    expect(during.built).toBe(false);
+    expect(during.snapshot).toBe(first.snapshot);
+    expect(during.snapshot.revision).toBe("v1");
+    release();
+    await flight;
+    // With nothing in flight a new key builds as a cold read again.
+    const after = await readDesk("live:2", () => fake(Date.now(), "v2"));
+    expect(after.built).toBe(true);
+    expect(after.snapshot.revision).toBe("v2");
+  });
+
+  it("clones firstSeen per build while reusing the clustering memo", async () => {
     const now = Date.now();
     const raw: RawItem[] = seedRawItems(now);
-    const a = assemble(raw, [], now, undefined, "stamp-1");
-    const b = assemble(raw, [], now + 1_000, new Map(a.map((event) => [event.id, 42])), "stamp-1");
+    const a = await assemble(raw, [], now, undefined, "stamp-1");
+    const b = await assemble(raw, [], now + 1_000, new Map(a.map((event) => [event.id, 42])), "stamp-1");
     expect(b.length).toBe(a.length);
     for (const event of b) expect(event.firstSeen).toBe(42);
   });

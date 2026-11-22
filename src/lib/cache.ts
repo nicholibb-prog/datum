@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { unzipSync, strFromU8 } from "fflate";
 
 import { buildDesk } from "@/lib/assemble";
-import { deskKeyState, deskState, markDirty, publishDesk, readDesk, lastPublishedAt } from "@/lib/desk-store";
+import { deskKeyState, deskState, markDirty, publishDesk, readDesk, lastPublishedAt, trackFlight } from "@/lib/desk-store";
 import { BROWSER_AGENT, FEEDS, GDELT_INDEX, USER_AGENT, feedTimeoutMs, type Feed } from "@/lib/feeds";
 import { beginHostFetch, finishHostFetch, hostDelayMs, parseRetryAfter, releaseHost, type HostBackoff } from "@/lib/host-backoff";
 import { ruleTriage } from "@/lib/classify";
@@ -730,10 +730,22 @@ function triageMap(state: Bag): Map<string, Classification> {
   return calls;
 }
 
-export function snapshot(now = Date.now()): Snapshot {
+/** Item 1: yields to the event loop every CHUNK rows (see assemble.ts). */
+const SNAPSHOT_CHUNK = 64;
+const yieldToLoop = (): Promise<void> => new Promise((resolve) => setImmediate(resolve));
+
+export async function snapshot(now = Date.now()): Promise<Snapshot> {
   const state = bag();
   const raw = FEEDS.flatMap((feed) => state.slots.get(feed.id)?.items ?? []);
-  const built = buildDesk(raw, state.pins, now, state.seen, undefined, triageMap(state));
+  // Read every mutable input before the first await: the poller can write
+  // `state` while this build is yielding, and half of one poll's annotations
+  // mixed into half of another's is exactly the kind of drift the ledger
+  // reconcile would catch one build late.
+  const annotations = state.okkinAnnotations ?? {};
+  const summaries = state.okkinSummaries ?? {};
+  const aliases = freshStore().aliases ?? new Map<string, string>();
+  const fallback = triageMap(state);
+  const built = await buildDesk(raw, state.pins, now, state.seen, undefined, fallback, yieldToLoop);
   // No server-side ceiling and no per-outlet cap: the rail carries every
   // anchored event from the last 24h (geo-t2397u).
   const events = built.rail;
@@ -756,18 +768,26 @@ export function snapshot(now = Date.now()): Snapshot {
     if (!feed.fetchedAt) return latest;
     return latest == null ? feed.fetchedAt : Math.max(latest, feed.fetchedAt);
   }, null);
-  const annotations = state.okkinAnnotations ?? {};
-  const summaries = state.okkinSummaries ?? {};
-  const aliases = freshStore().aliases ?? new Map<string, string>();
-  const fallback = triageMap(state);
-  const annotated = (list: GeoEvent[]) =>
-    list.map((event) => classifyEvent(event, annotations[event.id], summaries[event.id], aliases, fallback));
+  // Item 1: the annotation pass was 160-230 ms of pure synchronous map; it
+  // yields like the rest of the build.
+  const annotateAll = async (list: GeoEvent[]): Promise<GeoEvent[]> => {
+    const out: GeoEvent[] = [];
+    for (let i = 0; i < list.length; i += 1) {
+      if (i % SNAPSHOT_CHUNK === 0) await yieldToLoop();
+      const event = list[i]!;
+      out.push(classifyEvent(event, annotations[event.id], summaries[event.id], aliases, fallback));
+    }
+    return out;
+  };
 
   const pending = state.synthetic ? [] : pendingLabels(state);
   const phase = state.synthetic || (!state.flight && pending.length === 0) ? "settled" : "fetching";
+  const annotatedEvents = await annotateAll(events);
+  const annotatedDepth = await annotateAll(depth);
+  const annotatedDesk = await annotateAll(built.deskOf);
   return {
-    events: annotated(events),
-    depth: annotated(depth),
+    events: annotatedEvents,
+    depth: annotatedDepth,
     fetchedAt,
     stale: !anyOk,
     partial: anyFail && anyOk,
@@ -779,7 +799,7 @@ export function snapshot(now = Date.now()): Snapshot {
     pending,
     synthetic: state.synthetic,
     ledger: built.ledger,
-    deskOf: annotated(built.deskOf),
+    deskOf: annotatedDesk,
     summaries,
     okkinSplit: splitWindow(splitBag(), Date.now()),
     okkin: state.okkin
@@ -811,7 +831,7 @@ function pendingLabels(state: Bag): string[] {
  * 1.7 s rebuild every 15 min. */
 async function ensureFresh(now: number): Promise<Snapshot> {
   const state = bag();
-  const built = snapshot(now);
+  const built = await snapshot(now);
   markDirty(!state.synthetic);
   const shown: string[] = [];
   for (const event of [...built.events, ...built.depth]) {
@@ -1022,7 +1042,7 @@ export function startOkkinPass(
         void state.triage.compactAsync().catch(() => undefined);
       }
       markDirty(!state.synthetic);
-      publish();
+      void publish();
       journal("pass", { offered: offered.length, deepseek: result.deepseek, okkin: result.okkin, fallback: result.fallback, retry: retry.length, fresh: fresh.length, leftover: leftovers, skip: items.length - eligible.length, took: result.tookMs, asked: result.asked?.length ?? 0, askedAt: result.askedAt ?? null });
     })
     .catch((error: unknown) => {
@@ -1185,7 +1205,7 @@ function cheapPass(state: Bag, items: { id: string; title: string; outlet: strin
       });
       if (run.answers.size > 0) {
         markDirty(!state.synthetic);
-        publish();
+        void publish();
         void state.triage?.compactAsync().catch(() => undefined);
       }
     })
@@ -1217,7 +1237,7 @@ function kick(now: number): void {
       // (or unchanged bodies) left the desk identical, and rebuilding it cost
       // ~1.7 s every cycle while serving the same rows.
       if (!deskKeyDirty()) return;
-      publish();
+      void publish();
     })
     .then(() => {
       if (!triagePassDue(bag(), Date.now())) return;
@@ -1238,7 +1258,7 @@ export function warmDesk(reason: "boot" | "request" = "request"): void {
   const state = bag();
   if (isSeedMode() && !state.synthetic) {
     loadSeed(Date.now());
-    publish();
+    void publish();
   }
   if (!state.timer) {
     const timer = setInterval(() => kick(Date.now()), OKKIN_KICK_MS);
@@ -1335,8 +1355,12 @@ export function deskChangedAt(): number {
 
 /** Key the warm snapshot was built for: seed flag plus poller changes. */
 function deskKey(): string {
+  return deskKeyFor(deskKeyState().version);
+}
+
+/** The key a build started at `version` publishes under (item 1). */
+function deskKeyFor(version: number): string {
   const state = bag();
-  const { version } = deskKeyState();
   return `${state.synthetic ? "seed" : "live"}:${version}:${changedAt}`;
 }
 
@@ -1362,21 +1386,33 @@ function deskKeyDirty(): boolean {
   return deskKeyState().version !== publishedVersion;
 }
 /** Rebuilds and publishes the warm snapshot after the poller changed the desk. */
-function publish(): void {
+function publish(): Promise<void> {
+  // One publish at a time: a request arriving mid-build serves the previous
+  // snapshot (readDesk) rather than starting a second build.
+  return trackFlight(() => buildAndPublish());
+}
+
+async function buildAndPublish(): Promise<void> {
   const state = bag();
   // t2469/211: stamp before deskKey() so the key and the module stamp describe
   // the same build (the old order embedded the previous build's time).
   const started = Date.now();
   changedAt = started;
   markDirty(!state.synthetic);
-  // Item 44/1: the build blocks the event loop, so the phase split is logged on
-  // demand (DATUM_TIMING=1) instead of being guessed at.
+  // Item 1: capture the version after this publish's own markDirty, before the
+  // first await. The build's content is the desk as of this version. Reading
+  // deskKeyState() at the end would label it with a version that arrived
+  // mid-build -- a stale desk would then be marked clean, and every reader
+  // would see a key mismatch.
+  const versionAtStart = deskKeyState().version;
+  // Item 1: the build yields now, so these laps are diagnostic only
+  // (DATUM_TIMING=1); the stall evidence is in the perf bench, not here.
   const lap = (name: string, from: number) => {
     if (process.env.DATUM_TIMING) console.error(`  publish ${name} ${Date.now() - from}ms`);
   };
   try {
     const tSnapshot = Date.now();
-    const built = snapshot(Date.now());
+    const built = await snapshot(Date.now());
     lap("snapshot", tSnapshot);
     const shown: string[] = [];
     for (const event of [...built.events, ...built.depth]) {
@@ -1390,9 +1426,9 @@ function publish(): void {
     markShown(freshStore(), shown, Date.now());
     lap("markShown", tShown);
     const tPublish = Date.now();
-    publishDesk(deskKey(), built);
+    publishDesk(deskKeyFor(versionAtStart), built);
     lap("publishDesk", tPublish);
-    publishedVersion = deskKeyState().version;
+    publishedVersion = versionAtStart;
     const coldMs = Date.now() - started;
     if (coldMs > COLD_SLOW_MS) console.error(`datum snapshot build ${coldMs}ms`);
   } catch (error) {

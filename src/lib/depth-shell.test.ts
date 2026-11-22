@@ -35,7 +35,7 @@ function subject(partial: Partial<DepthSubject> & Pick<DepthSubject, "id" | "see
 }
 
 describe("must-see depth shell", () => {
-  it("counts only items inside the last 7 days toward depth", () => {
+  it("counts only items inside the last 7 days toward depth", async () => {
     const recent = subject({ id: "recent", seenAt: new Date(NOW - 60 * 60 * 1000).toISOString() });
     const within = subject({ id: "within", seenAt: new Date(NOW - 3 * DAY).toISOString() });
     const stale = subject({ id: "stale", seenAt: new Date(NOW - DEPTH_WINDOW_MS - 1).toISOString() });
@@ -48,10 +48,10 @@ describe("must-see depth shell", () => {
     expect(mustSeeTier(true, stale, pool, NOW)).toBe(false);
   });
 
-  it("requires a country or a theme before a material official title can be must-see", () => {
+  it("requires a country or a theme before a material official title can be must-see", async () => {
     const title = "Notice of OFAC Sanctions Action";
     const url = "https://www.federalregister.gov/documents/2026/11/02/2026-00009/notice";
-    const unanchored = assemble(
+    const unanchored = await assemble(
       [item({ title, url, outlet: "Federal Register", outletClass: "official", outletCountry: null })],
       [],
       NOW,
@@ -59,7 +59,7 @@ describe("must-see depth shell", () => {
     expect(unanchored[0]?.mustSeeReasons).toContain("sanctions_package");
     expect(unanchored[0]?.mustSee).toBe(false);
 
-    const publisherOnly = assemble(
+    const publisherOnly = await assemble(
       [
         item({ title, url: "https://www.bbc.co.uk/news/articles/ofac-a", outletCountry: "USA" }),
         item({
@@ -79,8 +79,8 @@ describe("must-see depth shell", () => {
     expect(publisherOnly[0]?.mustSee).toBe(false);
   });
 
-  it("seals a corroborated country match and a desk match inside the 7-day window", () => {
-    const country = assemble(
+  it("seals a corroborated country match and a desk match inside the 7-day window", async () => {
+    const country = await assemble(
       [
         item({
           title: "Russian bombing kills 26 people at Ukraine aid centre, Kyiv says",
@@ -100,7 +100,7 @@ describe("must-see depth shell", () => {
     expect(country[0]?.themes).toContain("ukraine_russia");
     expect(country[0]?.mustSee).toBe(true);
 
-    const desk = assemble(
+    const desk = await assemble(
       [
         item({
           title: "Bureau of Industry and Security issues an export control rule for NVIDIA chips",
@@ -117,8 +117,8 @@ describe("must-see depth shell", () => {
     expect(desk[0]?.mustSee).toBe(true);
   });
 
-  it("keeps a 3-day desk item in the depth shell and drops an 8-day item", () => {
-    const built = buildDesk(
+  it("keeps a 3-day desk item in the depth shell and drops an 8-day item", async () => {
+    const built = await buildDesk(
       [
         item({
           title: "Ukraine and Russia discuss a ceasefire along the eastern front today",

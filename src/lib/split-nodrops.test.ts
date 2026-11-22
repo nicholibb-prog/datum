@@ -26,7 +26,7 @@ function raw(title: string, url: string, triage?: RawItem["triage"]): RawItem {
 }
 
 describe("no drops", () => {
-  it("keeps a model verdict (DeepSeek or Okkin) even when the model says geo=no", () => {
+  it("keeps a model verdict (DeepSeek or Okkin) even when the model says geo=no", async () => {
     const items = [
       raw("Minister reached at home after the leak", "https://example.org/private-1", {
         geo: "no",
@@ -46,7 +46,7 @@ describe("no drops", () => {
     // annotations: id -> classification, the desk key is the sha256 of the URL.
     const annotations = new Map<string, Classification>();
     for (const item of items) annotations.set(eventId(item.url), "okkin");
-    const desk = buildDesk(items, [], NOW, undefined, undefined, annotations);
+    const desk = await buildDesk(items, [], NOW, undefined, undefined, annotations);
     const titles = desk.deskOf.map((event) => event.title);
     expect(titles).toContain("Minister reached at home after the leak");
     expect(titles).toContain("Parliament approves the 2027 budget");
@@ -60,7 +60,7 @@ describe("no drops", () => {
     expect(desk.ledger.rejected).toBe(2);
   });
 
-  it("still rejects a rule-only verdict that says geo=no (legacy path)", () => {
+  it("still rejects a rule-only verdict that says geo=no (legacy path)", async () => {
     const items = [
       raw("Sourdough bread recipe that never fails", "https://example.org/bread-1", {
         geo: "no",
@@ -77,7 +77,7 @@ describe("no drops", () => {
         classified: true,
       }),
     ];
-    const desk = buildDesk(items, [], NOW);
+    const desk = await buildDesk(items, [], NOW);
     expect(desk.ledger.ingested).toBe(2);
     expect(desk.ledger.rejected).toBe(1);
     expect(desk.ledger.records.some((record) => record.detail === "rejected" && record.title.startsWith("Sourdough"))).toBe(true);

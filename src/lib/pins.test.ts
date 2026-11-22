@@ -39,7 +39,7 @@ function row(partial: { type: string; name: string; fips: string; lat: string; l
 }
 
 describe("places", () => {
-  it("pins a city when the place name is in the title and rejects a country centroid", () => {
+  it("pins a city when the place name is in the title and rejects a country centroid", async () => {
     const url = "https://www.bbc.co.uk/news/articles/kyiv-shelling";
     const pins: PlacePin[] = [
       {
@@ -65,7 +65,7 @@ describe("places", () => {
         addedAt: null,
       },
     ];
-    const events = assemble(
+    const events = await assemble(
       [
         item("Kyiv reports Russian shelling overnight", url),
         item("Iran missile strike toward Israel draws a new statement", pins[1]!.url),
@@ -82,7 +82,7 @@ describe("places", () => {
     expect(iran?.mentionedIso3).toEqual(expect.arrayContaining(["IRN", "ISR"]));
   });
 
-  it("rejects an ambiguous city until the title also names the country", () => {
+  it("rejects an ambiguous city until the title also names the country", async () => {
     const ambiguous: PlacePin = {
       url: "https://www.bbc.co.uk/news/articles/tampa",
       lat: 59.93,
@@ -105,7 +105,7 @@ describe("places", () => {
     expect(pinMatchesTitle(oblast, "Russian bombing kills 26 people at Ukraine aid centre, Kyiv says", ["UKR", "RUS"])).toBe(false);
   });
 
-  it("reads the 61-field export from the anchored tail and strips markup from titles", () => {
+  it("reads the 61-field export from the anchored tail and strips markup from titles", async () => {
     const url = "https://www.bbc.co.uk/news/articles/export-row";
     const parsed = pinsFromExport(row({ type: "4", name: "Kyiv, Kyiv, Ukraine", fips: "UP", lat: "50.45", lon: "30.52", url }));
     const expanded = expandPins(parsed, mentionUrls(["100\t\t\t\tbbc.co.uk\thttps://www.bbc.co.uk/news/articles/mention"].join("")));
@@ -113,7 +113,7 @@ describe("places", () => {
     expect(parsed[0]?.lat).toBeCloseTo(50.45);
     expect(expanded.some((pin) => pin.url.endsWith("/mention"))).toBe(true);
     expect(sanitizeTitle("<script>alert(1)</script> Kyiv   reports\nshelling")).toBe("alert(1) Kyiv reports shelling");
-    const events = assemble([item("<b>Kyiv</b> reports Russian shelling", url)], parsed, NOW);
+    const events = await assemble([item("<b>Kyiv</b> reports Russian shelling", url)], parsed, NOW);
     expect(events[0]?.title).toBe("Kyiv reports Russian shelling");
     expect(events[0]?.lat).toBeCloseTo(50.45);
   });

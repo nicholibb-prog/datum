@@ -66,7 +66,7 @@ function fixture(): RawItem[] {
   return rows;
 }
 
-function expectBalanced(ledger: ReturnType<typeof buildDesk>["ledger"], ingested: number) {
+function expectBalanced(ledger: Awaited<ReturnType<typeof buildDesk>>["ledger"], ingested: number) {
   expect(ledger.ingested).toBe(ingested);
   expect(ledger.shown + ledger.duplicates + ledger.rejected).toBe(ingested);
   expect(ledger.reconciled).toBe(true);
@@ -80,10 +80,10 @@ function expectBalanced(ledger: ReturnType<typeof buildDesk>["ledger"], ingested
 }
 
 describe("drop ledger: ingest = shown + duplicate + rejected(reason)", () => {
-  it("accounts for every parsed item exactly once", () => {
+  it("accounts for every parsed item exactly once", async () => {
     resetPermanent();
     const raw = fixture();
-    const desk = buildDesk(raw, [], NOW);
+    const desk = await buildDesk(raw, [], NOW);
     expectBalanced(desk.ledger, raw.length);
     // Both duplicates by URL and by near-identical title are recorded.
     const kinds = new Set(desk.ledger.records.filter((entry) => entry.detail === "duplicate").map((entry) => entry.kind));
@@ -98,13 +98,13 @@ describe("drop ledger: ingest = shown + duplicate + rejected(reason)", () => {
     expect(desk.rail.filter((event) => event.title.includes("grid site")).length).toBe(140);
   });
 
-  it("redacts credentials in a recorded URL without changing the counts (item 176)", () => {
+  it("redacts credentials in a recorded URL without changing the counts (item 176)", async () => {
     resetPermanent();
     const raw = [
       row({ title: "Russian shelling kills 3 in Kharkiv, Ukraine says", url: "https://user:pw@www.bbc.co.uk/news/a-kharkiv?token=abc123&id=1" }),
       row({ title: "Russian shelling kills 3 in Kharkiv, Ukraine says", url: "https://www.bbc.co.uk/news/a-kharkiv?token=abc123&id=1" }),
     ];
-    const desk = buildDesk(raw, [], NOW);
+    const desk = await buildDesk(raw, [], NOW);
     expectBalanced(desk.ledger, raw.length);
     for (const record of desk.ledger.records) {
       expect(record.url).not.toContain("abc123");
@@ -123,12 +123,12 @@ describe("drop ledger: ingest = shown + duplicate + rejected(reason)", () => {
     expect(result.unclassified).toBe(batch.length);
     expect(result.error).toMatch(/Okkin is down/);
     resetPermanent();
-    const desk = buildDesk(fixture(), [], NOW);
+    const desk = await buildDesk(fixture(), [], NOW);
     expect(desk.ledger.reconciled).toBe(true);
     expect(desk.ledger.shown).toBeGreaterThan(0);
   });
 
-  it("keeps the full source list unique with the widened registry", () => {
+  it("keeps the full source list unique with the widened registry", async () => {
     const ids = new Set(FEEDS.map((feed) => feed.id));
     expect(ids.size).toBe(FEEDS.length);
     expect(FEEDS.length).toBeGreaterThan(100);

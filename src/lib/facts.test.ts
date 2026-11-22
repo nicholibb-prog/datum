@@ -28,7 +28,7 @@ function source(partial: Partial<EventSource> & Pick<EventSource, "outlet" | "ur
 }
 
 describe("facts, empty states, and the optional summary", () => {
-  it("counts distinct listed outlets, not source rows", () => {
+  it("counts distinct listed outlets, not source rows", async () => {
     const sources = [
       source({ outlet: "BBC News", url: "https://www.bbc.co.uk/news/a" }),
       source({ outlet: "BBC News", url: "https://www.bbc.co.uk/news/b" }),
@@ -38,7 +38,7 @@ describe("facts, empty states, and the optional summary", () => {
     expect(reportedByLabel(sources.slice(0, 2))).toBe("Single listed source");
   });
 
-  it("says why a panel is empty", () => {
+  it("says why a panel is empty", async () => {
     expect(sourceStatus({ phase: "fetching", parsed: 0, pending: ["BBC News", "Reuters"], failed: [] })).toContain("Fetching BBC News, Reuters");
     expect(sourceStatus({
       phase: "settled",
@@ -67,12 +67,12 @@ describe("facts, empty states, and the optional summary", () => {
     expect(globeNote({ political: 0, marked: 0, phase: "fetching" })).toContain("still fetching");
   });
 
-  it("turns the globe only when motion is allowed", () => {
+  it("turns the globe only when motion is allowed", async () => {
     expect(globeAutoRotate(false)).toBe(true);
     expect(globeAutoRotate(true)).toBe(false);
   });
 
-  it("frames the globe at true scale: close enough to fill its slot, zoom bounded", () => {
+  it("frames the globe at true scale: close enough to fill its slot, zoom bounded", async () => {
     // The regression Nick reported: altitude 2.45 rendered a marble in a big panel.
     expect(GLOBE_ALTITUDE).toBeLessThan(1.3);
     expect(GLOBE_ALTITUDE).toBeGreaterThanOrEqual(GLOBE_MIN_ALTITUDE);
@@ -87,7 +87,7 @@ describe("facts, empty states, and the optional summary", () => {
     expect(globeProxySize(0, 0)).toEqual({ width: 200, height: 200 });
   });
 
-  it("builds a factual depth brief and a rail count", () => {
+  it("builds a factual depth brief and a rail count", async () => {
     const brief = depthBrief([
       { seenAt: "2026-11-08T00:00:00.000Z", mentionedIso3: ["UKR"], countryIso3: "UKR", themes: ["ukraine_russia"], corroboration: "multi" },
       { seenAt: "2026-11-09T00:00:00.000Z", mentionedIso3: ["RUS"], countryIso3: "UKR", themes: ["ukraine_russia"], corroboration: "single" },
@@ -102,10 +102,10 @@ describe("facts, empty states, and the optional summary", () => {
     ])).toEqual({ political: 1, mustSee: 1, countries: 1 });
   });
 
-  it("keeps the seed fixture off unless DATUM_SEED=1, and the fixture is not empty", () => {
+  it("keeps the seed fixture off unless DATUM_SEED=1, and the fixture is not empty", async () => {
     expect(isSeedMode({})).toBe(false);
     expect(isSeedMode({ DATUM_SEED: "1" })).toBe(true);
-    const events = assemble(seedRawItems(NOW), [], NOW);
+    const events = await assemble(seedRawItems(NOW), [], NOW);
     expect(events.some((event) => event.layer === "political")).toBe(true);
     expect(events.some((event) => event.mustSee)).toBe(true);
     expect(events.some((event) => event.themes.includes("kushner_public"))).toBe(true);

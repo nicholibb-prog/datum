@@ -23,8 +23,8 @@ function item(overrides: Partial<RawItem> & Pick<RawItem, "title" | "url">): Raw
 }
 
 describe("dedupe", () => {
-  it("collapses the same path when tracking parameters differ", () => {
-    const events = assemble(
+  it("collapses the same path when tracking parameters differ", async () => {
+    const events = await assemble(
       [
         item({
           title: "Ukraine and Russia discuss a grain corridor from Geneva",
@@ -43,8 +43,8 @@ describe("dedupe", () => {
     expect(events[0]?.url).toBe("https://bbc.co.uk/news/articles/grain");
   });
 
-  it("keeps different death tolls as separate items", () => {
-    const events = assemble(
+  it("keeps different death tolls as separate items", async () => {
+    const events = await assemble(
       [
         item({
           title: "Russian bombing kills 26 people at Ukraine aid centre, Kyiv says",
@@ -62,8 +62,8 @@ describe("dedupe", () => {
     expect(events).toHaveLength(2);
   });
 
-  it("merges near-duplicate headlines inside 36 hours and keeps the earlier title", () => {
-    const events = assemble(
+  it("merges near-duplicate headlines inside 36 hours and keeps the earlier title", async () => {
+    const events = await assemble(
       [
         item({
           title: "Ukraine and Russia discuss a ceasefire along the eastern front",
@@ -87,8 +87,8 @@ describe("dedupe", () => {
     expect(events[0]?.corroboration).toBe("multi");
   });
 
-  it("does not treat unrelated headlines from the same hour as the same event", () => {
-    const events = assemble(
+  it("does not treat unrelated headlines from the same hour as the same event", async () => {
+    const events = await assemble(
       [
         item({
           title: "Russian bombing kills 24 people at a Ukrainian aid centre",
@@ -115,7 +115,7 @@ describe("dedupe", () => {
     expect(aid?.themes).toContain("ukraine_russia");
   });
 
-  it("has no per-day ceiling and still puts must-see rows first", () => {
+  it("has no per-day ceiling and still puts must-see rows first", async () => {
     const raw = Array.from({ length: 120 }, (_, index) =>
       item({
         title: `Kyiv reports Russian shelling at site ${index + 1}`,
@@ -133,7 +133,7 @@ describe("dedupe", () => {
         seenAt: "2026-11-01T12:00:00.000Z",
       }),
     );
-    const events = assemble(raw, [], NOW).filter((event) => event.layer === "political");
+    const events = (await assemble(raw, [], NOW)).filter((event) => event.layer === "political");
     // geo-t2397u: every anchored item reaches the rail; 100 was a ceiling, not a target.
     // t2397: the OFAC notice names no country and no desk, so READY.md #1
     // says it is not must-see; the 24 h rail carries the 120 Kyiv rows.

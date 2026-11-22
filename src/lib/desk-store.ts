@@ -17,7 +17,8 @@ interface DeskStore {
   version: number;
   /** Bumped only by durable (non-seed) poller refreshes. */
   durability: number;
-  flight: Promise<Snapshot> | null;
+  /** The poller's publish or a cold read's build, whichever is running. */
+  flight: Promise<unknown> | null;
 }
 
 const globalStore = globalThis as unknown as { __datumDesk?: DeskStore };
@@ -69,10 +70,16 @@ export interface WarmSnapshot {
  * every refresh, so a normal request is always a key match and never builds.
  * On a cold start exactly one build runs and all concurrent callers await it.
  */
-export async function readDesk(key: string, build: () => Snapshot): Promise<WarmSnapshot> {
+export async function readDesk(key: string, build: () => Snapshot | Promise<Snapshot>): Promise<WarmSnapshot> {
   const state = store();
   if (state.snap && state.key === key) return { snapshot: state.snap, built: false, coldMs: 0 };
-  if (state.flight) return { snapshot: await state.flight, built: true, coldMs: 0 };
+  if (state.flight) {
+    // Item 1: a build is chunked now, so it can be in flight while a request
+    // arrives. Serving the previous complete snapshot costs nothing and is
+    // always consistent; only a cold start waits for the build.
+    if (state.snap) return { snapshot: state.snap, built: false, coldMs: 0 };
+    return { snapshot: (await state.flight) as Snapshot, built: true, coldMs: 0 };
+  }
   const started = Date.now();
   // The flight is registered synchronously so callers arriving during the
   // first tick join it instead of starting a second build.
@@ -97,6 +104,22 @@ export async function readDesk(key: string, build: () => Snapshot): Promise<Warm
   } finally {
     if (store().flight === flight) store().flight = null;
   }
+}
+
+/**
+ * Item 1: registers an async publish in the one flight slot, so a request that
+ * arrives mid-build joins or serves the old desk instead of starting a second
+ * build over the same `state` fields.
+ */
+export function trackFlight<T>(run: () => Promise<T>): Promise<T> {
+  const state = store();
+  const flight = run();
+  state.flight = flight;
+  const clear = (): void => {
+    if (state.flight === flight) state.flight = null;
+  };
+  void flight.then(clear, clear);
+  return flight;
 }
 
 /** Test helper: drops the published snapshot, flights and counters. */
