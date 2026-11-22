@@ -1,7 +1,7 @@
 import { unzipSync, strFromU8 } from "fflate";
 
 import { buildDesk } from "@/lib/assemble";
-import { deskKeyState, deskSnapshotKey, deskState, deskUnchangedSince, markDirty, publishDesk, readDesk, lastPublishedAt } from "@/lib/desk-store";
+import { deskKeyState, deskState, markDirty, publishDesk, readDesk, lastPublishedAt } from "@/lib/desk-store";
 import { BROWSER_AGENT, FEEDS, GDELT_INDEX, USER_AGENT, type Feed } from "@/lib/feeds";
 import { beginHostFetch, finishHostFetch, hostDelayMs, parseRetryAfter, releaseHost, type HostBackoff } from "@/lib/host-backoff";
 import { ruleTriage } from "@/lib/classify";
@@ -1275,8 +1275,11 @@ function staleRefreshSkipped(): boolean {
   const published = lastPublishedAt();
   if (published == null || !deskState().warm) return false;
   if (Date.now() - published <= STALE_REFRESH_MS) return false;
-  const stamp = Date.parse(deskSnapshotKey()?.replace(/^[a-z]+:[^:]*:/, "") ?? "");
-  return Number.isFinite(stamp) && deskUnchangedSince(stamp);
+  // t2469/211: the last desk change at or before this snapshot means the row
+  // set would be identical. Read the stamp directly; parsing it back out of
+  // the desk key broke whenever the key format changed and read one build late.
+  const changed = deskChangedAt();
+  return changed > 0 && changed <= published;
 }
 let publishedVersion = -1;
 function deskKeyDirty(): boolean {
@@ -1285,8 +1288,11 @@ function deskKeyDirty(): boolean {
 /** Rebuilds and publishes the warm snapshot after the poller changed the desk. */
 function publish(): void {
   const state = bag();
-  markDirty(!state.synthetic);
+  // t2469/211: stamp before deskKey() so the key and the module stamp describe
+  // the same build (the old order embedded the previous build's time).
   const started = Date.now();
+  changedAt = started;
+  markDirty(!state.synthetic);
   try {
     const built = snapshot(Date.now());
     const shown: string[] = [];
@@ -1300,7 +1306,6 @@ function publish(): void {
     markShown(freshStore(), shown, Date.now());
     publishDesk(deskKey(), built);
     publishedVersion = deskKeyState().version;
-    changedAt = Date.now();
     const coldMs = Date.now() - started;
     if (coldMs > COLD_SLOW_MS) console.error(`datum snapshot build ${coldMs}ms`);
   } catch (error) {

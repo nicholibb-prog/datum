@@ -1,0 +1,30 @@
+import { currentDesk, deskState } from "@/lib/desk-store";
+
+/**
+ * Cheap liveness probe (item 181). The supervisor used to probe `/`, which
+ * renders the whole page; under a build stall the page took >2 s and the
+ * watchdog killed a healthy process 556 times. This route only reads the
+ * published in-memory snapshot and never builds, so it answers even while the
+ * desk is mid-refresh. It returns 200 whenever the process can answer at all;
+ * `warm:false` means the poller has not published yet, which is a startup
+ * condition, not a hang.
+ */
+export async function GET() {
+  const snap = currentDesk();
+  const state = deskState();
+  const body = {
+    ok: true,
+    warm: state.warm && snap != null,
+    feedsOk: snap ? snap.feeds.filter((feed) => feed.ok).length : 0,
+    feedsFailed: snap ? snap.feeds.filter((feed) => !feed.ok).map((feed) => feed.id) : [],
+    rows: snap ? snap.events.length + snap.depth.length : 0,
+    deskRows: snap ? snap.deskOf.length : 0,
+    warmedAt: snap ? snap.generatedAt : null,
+    ageMs: snap ? Math.max(0, Date.now() - snap.generatedAt) : null,
+    phase: snap ? snap.phase : null,
+    stale: snap ? snap.stale : true,
+  };
+  return Response.json(body, {
+    headers: { "cache-control": "no-store", "x-datum-health": "1" },
+  });
+}

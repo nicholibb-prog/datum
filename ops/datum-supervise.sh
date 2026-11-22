@@ -47,8 +47,12 @@ now_ms() { date +%s%3N; }
 stamp() { date -u +"%Y-%m-%dT%H:%M:%SZ"; }
 say() { printf '%s %s\n' "$(stamp)" "$*" >>"$SUP_LOG"; }
 
+# Item 181: probe the cheap health route, not `/` (which renders the page).
+# The old probe allowed 2 s; a build stall pushed the page past it and the
+# watchdog killed healthy processes. The health route never builds, so a 5 s
+# budget only fires on real event-loop starvation (max observed stall 4.2 s).
 http_code() {
-  curl -s -o /dev/null --connect-timeout 1 --max-time 2 -w '%{http_code}' "http://127.0.0.1:$PORT/" 2>/dev/null || true
+  curl -s -o /dev/null --connect-timeout 1 --max-time 5 -w '%{http_code}' "http://127.0.0.1:$PORT/api/health" 2>/dev/null || true
 }
 
 group_alive() {

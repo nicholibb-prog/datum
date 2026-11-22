@@ -49,6 +49,17 @@ describe("bind host and desk token", () => {
     expect(signed).toBe("ok");
   });
 
+  it("lets the supervisor's health probe through even when locked (item 181)", () => {
+    const decision = requestAllowed({
+      dashToken: "desk-token",
+      pathname: "/api/health",
+      cookie: undefined,
+      header: undefined,
+      sessionSecret: "test-only-session-secret",
+    });
+    expect(decision).toBe("open");
+  });
+
   it("does not hard-code a public bind in the dev or start scripts", () => {
     const pkg = JSON.parse(readFileSync(new URL("../../package.json", import.meta.url), "utf8")) as {
       scripts: Record<string, string>;

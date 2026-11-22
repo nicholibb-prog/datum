@@ -69,6 +69,13 @@ describe("datum-supervise.sh", () => {
     expect(supervise).toMatch(/hung; killing group/);
   });
 
+  it("probes the cheap health route, not the page (item 181)", () => {
+    const probe = supervise.slice(supervise.indexOf("http_code() {"), supervise.indexOf("group_alive() {"));
+    expect(probe).toContain("/api/health");
+    expect(probe).toMatch(/--max-time 5/);
+    expect(probe).not.toMatch(/\$PORT\/"/);
+  });
+
   it("respects an operator stop marker", () => {
     expect(supervise).toMatch(/datum-stopped/);
     expect(supervise).toMatch(/stopped on purpose/);

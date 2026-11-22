@@ -95,6 +95,9 @@ export function requestAllowed(input: {
   const token = (input.dashToken ?? "").trim();
   if (!token) return "open";
   if (input.pathname === "/unlock" || input.pathname === "/api/session") return "open";
+  // Item 181: the supervisor's liveness probe is loopback-only and must never
+  // be answered with a 401 (that reads as "up" but proves nothing).
+  if (input.pathname === "/api/health") return "open";
   if (input.header && safeEqual(input.header, token)) return "ok";
   if (input.cookie && input.sessionSecret && verifySession(input.sessionSecret, input.cookie, input.now ?? Date.now())) {
     return "ok";

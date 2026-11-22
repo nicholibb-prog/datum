@@ -46,17 +46,9 @@ export function deskKeyState(): { version: number; durability: number; key: stri
   return { version: state.version, durability: state.durability, key: state.key };
 }
 
-/** t2469: what the poller published, so `publish()` can keep changedAt exact. */
-export function deskSnapshotKey(): string | null {
-  return store().key;
-}
-
-/** t2469: epoch ms of the last desk change (see deskKey). */
-let changedAt = 0;
-
-/** True when no feed body has changed since `since`. */
-export function deskUnchangedSince(since: number): boolean {
-  return changedAt <= since;
+/** The published warm snapshot, for health probes (never builds). */
+export function currentDesk(): Snapshot | null {
+  return store().snap;
 }
 
 /** t2469: freshness of the published snapshot (no rebuild on a quiet cycle). */
