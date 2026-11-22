@@ -5,14 +5,27 @@ Wants=network-online.target
 
 [Service]
 Type=simple
-WorkingDirectory=/opt/datum
+# Item 178: the desk lives in the operator's home, not /opt. The unit is a
+# user unit, so %h is this account and no User=/Group= line is needed.
+WorkingDirectory=%h/datum
+# Item 178: the environment file is optional (~ prefix) and carries PATH to
+# Node >= 22 plus the loopback pin. It never carries a token: item 178 keeps
+# secrets out of the unit, and systemd-unit.test.ts fails if one is added.
+EnvironmentFile=-%h/datum/ops/datum.env
 Environment=NODE_ENV=production
 Environment=BIND_HOST=127.0.0.1
 Environment=PORT=43123
-ExecStart=/usr/bin/npm start
+ExecStart=/usr/bin/env npm start
 Restart=always
 RestartSec=2
 NoNewPrivileges=true
+# Item 178: the app reads the checkout and writes only data/.
+ProtectSystem=strict
+ProtectHome=read-only
+ReadWritePaths=%h/datum/data
+PrivateTmp=yes
+PrivateDevices=yes
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
 
 [Install]
-WantedBy=multi-user.target
+WantedBy=default.target

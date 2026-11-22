@@ -41,12 +41,22 @@ describe("bind host and desk token", () => {
     const signed = requestAllowed({
       dashToken: "desk-token",
       pathname: "/",
-      cookie: signSession(secret, now),
+      cookie: signSession(secret, now, undefined, "desk-token"),
       header: undefined,
       sessionSecret: secret,
       now,
     });
     expect(signed).toBe("ok");
+    // Item 77: a cookie minted without the token cannot pass once one is set.
+    const unbound = requestAllowed({
+      dashToken: "desk-token",
+      pathname: "/",
+      cookie: signSession(secret, now),
+      header: undefined,
+      sessionSecret: secret,
+      now,
+    });
+    expect(unbound).toBe("locked");
   });
 
   it("lets the supervisor's health probe through even when locked (item 181)", () => {

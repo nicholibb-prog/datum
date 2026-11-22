@@ -1,20 +1,28 @@
-import { createHmac, randomBytes, timingSafeEqual } from "node:crypto";
-import { chmodSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { createHash, createHmac, randomBytes, timingSafeEqual } from "node:crypto";
+import { chmodSync, copyFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 
 const cache = new Map<string, string>();
 
-export function defaultSessionSecretPath(cwd = process.cwd()): string {
-  return join(cwd, "data", "session-secret");
+/**
+ * Item 170/171: the signing key lives outside the project tree, so a backup,
+ * a tarball or a careless `git add` of the checkout cannot carry it. The old
+ * in-project path stays readable for a one-time migration (see below).
+ */
+export function defaultSessionSecretPath(cwd = process.cwd(), env: Record<string, string | undefined> = process.env): string {
+  const state = (env.XDG_STATE_HOME ?? "").trim() || (homedir() ? join(homedir(), ".local", "state") : "");
+  return state ? join(state, "datum", "session-secret") : join(cwd, "data", "session-secret");
 }
 
+/**
+ * Item 170: compare digests, not the strings. `timingSafeEqual` throws on a
+ * length mismatch, and leaking that early return tells an attacker the length
+ * of the token. Hashing both sides first makes the comparison constant-length.
+ */
 export function safeEqual(left: string, right: string): boolean {
-  const a = Buffer.from(left);
-  const b = Buffer.from(right);
-  if (a.length !== b.length) {
-    if (a.length > 0) timingSafeEqual(a, a);
-    return false;
-  }
+  const a = createHash("sha256").update(left.slice(0, 512)).digest();
+  const b = createHash("sha256").update(right.slice(0, 512)).digest();
   return timingSafeEqual(a, b);
 }
 
@@ -23,7 +31,22 @@ export function loadSessionSecret(options?: { env?: Record<string, string | unde
   const env = options?.env ?? process.env;
   const fromEnv = (env.SESSION_SECRET ?? "").trim();
   if (fromEnv) return fromEnv;
-  const filePath = options?.filePath ?? defaultSessionSecretPath();
+  const filePath = options?.filePath ?? defaultSessionSecretPath(process.cwd(), env);
+  // Item 171: a key still sitting in the project tree is copied out, never
+  // deleted, and the warning names the path only.
+  if (!options?.filePath && !existsSync(filePath)) {
+    const legacy = join(process.cwd(), "data", "session-secret");
+    if (existsSync(legacy)) {
+      try {
+        mkdirSync(dirname(filePath), { recursive: true, mode: 0o700 });
+        copyFileSync(legacy, filePath);
+        chmodSync(filePath, 0o600);
+        console.warn(`datum: session key moved from ${legacy} to ${filePath}; the old copy can be deleted`);
+      } catch {
+        /* fall through: the legacy path is read below */
+      }
+    }
+  }
   const hit = cache.get(filePath);
   if (hit) return hit;
   try {
@@ -57,14 +80,22 @@ export function loadSessionSecret(options?: { env?: Record<string, string | unde
   return secret;
 }
 
-export function signSession(secret: string, now = Date.now(), ttlMs = 30 * 24 * 60 * 60 * 1000): string {
+/** Binds a cookie to the token that minted it, as a hash (never the token). */
+function fingerprint(secret: string, token: string): string {
+  return createHmac("sha256", secret).update(`datum-fp:${token}`).digest("base64url");
+}
+
+export function signSession(secret: string, now = Date.now(), ttlMs = 30 * 24 * 60 * 60 * 1000, dashToken?: string): string {
   if (!secret) throw new Error("Missing session signing key");
-  const payload = Buffer.from(JSON.stringify({ v: 1, exp: now + ttlMs }), "utf8").toString("base64url");
+  const token = (dashToken ?? "").trim();
+  const body: Record<string, unknown> = { v: 1, exp: now + ttlMs };
+  if (token) body.fp = fingerprint(secret, token);
+  const payload = Buffer.from(JSON.stringify(body), "utf8").toString("base64url");
   const sig = createHmac("sha256", secret).update(payload).digest("base64url");
   return `${payload}.${sig}`;
 }
 
-export function verifySession(secret: string, token: string, now = Date.now()): boolean {
+export function verifySession(secret: string, token: string, now = Date.now(), dashToken?: string): boolean {
   if (!secret || !token) return false;
   const parts = token.split(".");
   if (parts.length !== 2) return false;
@@ -76,8 +107,17 @@ export function verifySession(secret: string, token: string, now = Date.now()): 
   const right = Buffer.from(expected);
   if (left.length !== right.length || !timingSafeEqual(left, right)) return false;
   try {
-    const body = JSON.parse(Buffer.from(payload, "base64url").toString("utf8")) as { v?: unknown; exp?: unknown };
+    const body = JSON.parse(Buffer.from(payload, "base64url").toString("utf8")) as {
+      v?: unknown;
+      exp?: unknown;
+      fp?: unknown;
+    };
     if (body.v !== 1 || typeof body.exp !== "number") return false;
+    // Item 77: a rotated DASH_TOKEN invalidates every cookie it did not mint.
+    const expected = (dashToken ?? "").trim();
+    if (expected) {
+      if (typeof body.fp !== "string" || !safeEqual(body.fp, fingerprint(secret, expected))) return false;
+    }
     return body.exp > now;
   } catch {
     return false;
@@ -99,7 +139,11 @@ export function requestAllowed(input: {
   // be answered with a 401 (that reads as "up" but proves nothing).
   if (input.pathname === "/api/health") return "open";
   if (input.header && safeEqual(input.header, token)) return "ok";
-  if (input.cookie && input.sessionSecret && verifySession(input.sessionSecret, input.cookie, input.now ?? Date.now())) {
+  if (
+    input.cookie &&
+    input.sessionSecret &&
+    verifySession(input.sessionSecret, input.cookie, input.now ?? Date.now(), token)
+  ) {
     return "ok";
   }
   return "locked";
