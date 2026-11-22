@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import type { NextRequest } from "next/server";
 
+import { PROXY_MATCHER } from "@/lib/proxy-matcher";
 import { loadSessionSecret, requestAllowed } from "@/lib/session-cookie";
 
 export function proxy(request: NextRequest) {
@@ -28,5 +29,7 @@ export function proxy(request: NextRequest) {
 }
 
 export const config = {
-  matcher: ["/((?!_next/static|_next/image|favicon.ico).*)"],
+  // Item 84: extension-bearing paths are static assets here (no page or API
+  // route has a dot), so they skip the session check instead of paying for it.
+  matcher: [PROXY_MATCHER],
 };
