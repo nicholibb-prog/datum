@@ -36,15 +36,18 @@ export function isEscalation(lane: OkkinLane): boolean {
 }
 
 export function lanePrompt(rows: LaneRow[]): string {
-  const list = rows.map((row) => `${row.id} | ${row.outlet} | ${row.title.slice(0, 160)}`).join("\n");
+  // A 16-hex row id costs ~20 output tokens at 4 chars/token, and a 6-row
+  // batch then hit num_predict=96 and truncated mid-JSON -> "unparsable lane
+  // reply" for every batch. Rows are numbered here and mapped back on parse.
+  const list = rows.map((row, index) => `${index + 1} | ${row.outlet} | ${row.title.slice(0, 160)}`).join("\n");
   return [
-    'Sort geopolitical news headlines. Reply one JSON object: {"lanes":{"<id>":"<label>"},"sum":{"<id>":"<5 words>"}}.',
+    'Sort geopolitical news headlines. Reply one JSON object: {"lanes":{"<row number>":"<label>"},"sum":{"<row number>":"<5 words>"}}.',
     "Labels: escalate (war, attack, sanctions, coup, treaty, election result, disaster with many dead),",
     "important (named country government/military/diplomacy), ambiguous (cannot tell from the headline),",
     "other (geopolitical but routine), local (not geopolitical: sport, culture, celebrity, crime, lifestyle),",
-    "duplicate (same story as another id in this list).",
-    "No prose. Every id gets a label.",
-    "id | outlet | title",
+    "duplicate (same story as another row in this list).",
+    "No prose. Use the row number, not its headline. Every row gets a label.",
+    "row | outlet | title",
     list,
   ].join("\n");
 }
@@ -63,9 +66,31 @@ export function laneOf(raw: unknown): OkkinLane | null {
 }
 
 interface LaneReply {
-  lanes?: Record<string, unknown>;
+  lanes?: Record<string, unknown> | { id?: unknown; row?: unknown; lane?: unknown; label?: unknown }[];
   sum?: Record<string, unknown>;
   rows?: { id?: unknown; lane?: unknown; summary?: unknown }[];
+}
+
+/**
+ * Last-resort read of a reply that JSON.parse rejected because the model ran
+ * out of output tokens (`done_reason: "length"`). Only the `"lanes"` object is
+ * scanned, so the `"sum"` summaries cannot be mistaken for labels. Complete
+ * `"key":"label"` pairs count; the cut pair is ignored and its row defaults to
+ * "other" like any unnamed row.
+ */
+function salvageLanes(text: string): Record<string, unknown> | null {
+  const marker = text.search(/"lanes"\s*:\s*\{/);
+  if (marker < 0) return null;
+  const open = text.indexOf("{", marker);
+  const sumAt = text.indexOf('"sum"', open + 1);
+  const chunk = text.slice(open + 1, sumAt > 0 ? sumAt : undefined);
+  const lanes: Record<string, unknown> = {};
+  let found = false;
+  for (const match of chunk.matchAll(/"([^"\\]{1,64})"\s*:\s*"([^"\\]{0,40})"/g)) {
+    lanes[match[1]!] = match[2];
+    found = true;
+  }
+  return found ? lanes : null;
 }
 
 /**
@@ -76,19 +101,37 @@ interface LaneReply {
 export function parseLaneReply(content: string, rows: LaneRow[]): Map<string, LaneDecision> {
   const out = new Map<string, LaneDecision>();
   const start = content.indexOf("{");
+  if (start < 0) return out;
   const end = content.lastIndexOf("}");
-  if (start < 0 || end <= start) return out;
   let reply: LaneReply | null = null;
-  try {
-    reply = JSON.parse(content.slice(start, end + 1)) as LaneReply;
-  } catch {
-    return out;
+  if (end > start) {
+    try {
+      reply = JSON.parse(content.slice(start, end + 1)) as LaneReply;
+    } catch {
+      reply = null;
+    }
   }
-  const wanted = new Map(rows.map((row) => [row.id, row]));
+  if (!reply) {
+    // Truncated output has no closing brace; recover the complete lane pairs
+    // so one cut batch still sorts most of its rows instead of none.
+    const salvaged = salvageLanes(content.slice(start));
+    if (!salvaged) return out;
+    reply = { lanes: salvaged };
+  }
+  // The prompt numbers rows (1-based) so ids stay out of the output budget.
+  // Real ids are still accepted, so older replies and hand-written tests parse.
+  const wanted = new Map<string, LaneRow>();
+  rows.forEach((row, index) => {
+    wanted.set(row.id, row);
+    wanted.set(String(index + 1), row);
+  });
   const lanes = new Map<string, OkkinLane>();
   const sums = new Map<string, string>();
   if (reply?.lanes && typeof reply.lanes === "object") {
-    for (const [id, value] of Object.entries(reply.lanes)) {
+    const pairs: [string, unknown][] = Array.isArray(reply.lanes)
+      ? reply.lanes.map((item) => [String(item?.id ?? item?.row ?? ""), item?.lane ?? item?.label])
+      : Object.entries(reply.lanes);
+    for (const [id, value] of pairs) {
       const lane = laneOf(value);
       if (wanted.has(id) && lane) lanes.set(id, lane);
     }
@@ -108,15 +151,17 @@ export function parseLaneReply(content: string, rows: LaneRow[]): Map<string, La
     }
   }
   if (lanes.size === 0) return out;
-  for (const row of rows) {
-    const lane = lanes.get(row.id) ?? "other";
+  rows.forEach((row, index) => {
+    const slot = String(index + 1);
+    const lane = lanes.get(row.id) ?? lanes.get(slot) ?? "other";
+    const summary = sums.get(row.id) ?? sums.get(slot) ?? "";
     out.set(row.id, {
       id: row.id,
       lane,
       escalate: isEscalation(lane),
-      summary: (sums.get(row.id) ?? "").replace(/\s+/g, " ").trim().slice(0, 160),
+      summary: summary.replace(/\s+/g, " ").trim().slice(0, 160),
     });
-  }
+  });
   return out;
 }
 

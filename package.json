@@ -3,8 +3,11 @@
   "version": "0.1.0",
   "private": true,
   "scripts": {
+    "predev": "node scripts/preflight.mjs",
     "dev": "NEXT_TELEMETRY_DISABLED=1 node --experimental-strip-types scripts/next-bind.mjs dev",
+    "prebuild": "node scripts/preflight.mjs",
     "build": "NEXT_TELEMETRY_DISABLED=1 next build",
+    "prestart": "node scripts/preflight.mjs",
     "start": "NEXT_TELEMETRY_DISABLED=1 node --experimental-strip-types scripts/next-bind.mjs start",
     "okkin": "node --experimental-strip-types scripts/okkin.mjs",
     "lint": "eslint",
@@ -41,5 +44,8 @@
     "tailwindcss": "^4",
     "typescript": "^5",
     "vitest": "^3.2.4"
+  },
+  "engines": {
+    "node": ">=22.6"
   }
 }

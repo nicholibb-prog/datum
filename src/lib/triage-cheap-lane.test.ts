@@ -38,10 +38,11 @@ function net(plan: (id: string) => string, opts: { down?: boolean; dsDown?: bool
     }
     if (url.endsWith("/api/generate")) {
       const prompt = (JSON.parse(String(init?.body ?? "{}")) as { prompt: string }).prompt;
-      const ids = prompt
-        .split("\n")
-        .filter((line) => /^r\d+ \| /.test(line))
-        .map((line) => line.split(" | ")[0]!);
+      // lanePrompt numbers rows 1..N, so the fake cannot read ids from the
+      // prompt; it answers the fixture's rows in batch order instead.
+      const width = prompt.split("\n").filter((line) => /^\d+ \| /.test(line)).length;
+      const ids = fixtureIds.slice(laneCursor, laneCursor + width);
+      laneCursor += width;
       okkin.push(ids);
       const lanes: Record<string, string> = {};
       for (const id of ids) lanes[id] = plan(id);
@@ -63,8 +64,14 @@ function net(plan: (id: string) => string, opts: { down?: boolean; dsDown?: bool
   return { okkin, ds, sleeps, doFetch };
 }
 
+let fixtureIds: string[] = [];
+let laneCursor = 0;
+
 function rows(count: number) {
-  return Array.from({ length: count }, (_, index) => ({ id: `r${index + 1}`, title: `story ${index + 1}`, outlet: "Reuters" }));
+  const items = Array.from({ length: count }, (_, index) => ({ id: `r${index + 1}`, title: `story ${index + 1}`, outlet: "Reuters" }));
+  fixtureIds = items.map((item) => item.id);
+  laneCursor = 0;
+  return items;
 }
 
 const sleepOf = (sleeps: number[]) => async (ms: number) => {

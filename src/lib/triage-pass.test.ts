@@ -21,7 +21,8 @@ function fake(plan: (id: string) => string) {
     if (url.endsWith("/api/tags")) return Response.json({ models: [{ name: "okkin-lite:latest", details: { parameter_size: "9.0B" } }] });
     if (url.endsWith("/api/generate")) {
       const prompt = (JSON.parse(String(init?.body ?? "{}")) as { prompt: string }).prompt;
-      const ids = prompt.split("\n").filter((line) => /^p\d+ \| /.test(line)).map((line) => line.split(" | ")[0]!);
+      // Rows are numbered 1..N in the prompt; this fixture's ids are p1..pN.
+      const ids = prompt.split("\n").filter((line) => /^\d+ \| /.test(line)).map((line) => `p${line.split(" | ")[0]!}`);
       const lanes: Record<string, string> = {};
       for (const id of ids) lanes[id] = plan(id);
       return Response.json({ response: JSON.stringify({ lanes }) });

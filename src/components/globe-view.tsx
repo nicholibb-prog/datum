@@ -103,8 +103,14 @@ export function GlobeView({ marked, points, onCountry, onPoint }: GlobeViewProps
   // resolves that mismatch in the server tree's favour: data-webgl stayed
   // "unknown" and the globe never drew.
   useEffect(() => {
-    const detected = probeWebgl();
-    setSupport((prev) => (prev === detected ? prev : detected));
+    // Deferred one frame: probeWebgl() is synchronous, and setting state
+    // directly in an effect body is a cascading render (React 19 lint). The
+    // probe result is needed only after paint, so a frame costs nothing.
+    const frame = window.requestAnimationFrame(() => {
+      const detected = probeWebgl();
+      setSupport((prev) => (prev === detected ? prev : detected));
+    });
+    return () => window.cancelAnimationFrame(frame);
   }, []);
 
   useEffect(() => {

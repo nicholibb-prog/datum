@@ -47,6 +47,24 @@ now_ms() { date +%s%3N; }
 stamp() { date -u +"%Y-%m-%dT%H:%M:%SZ"; }
 say() { printf '%s %s\n' "$(stamp)" "$*" >>"$SUP_LOG"; }
 
+# Item 164: cap both logs (10 MiB x 3 for the app, 1 MiB x 2 for the
+# supervisor). The app holds the file open with O_APPEND, so a truncate keeps
+# working: the next write lands at the new end. Copy first, then truncate.
+rotate_log() {
+  local f="$1" max="$2" keep="$3" size i
+  [ -f "$f" ] || return 0
+  size="$(stat -c%s "$f" 2>/dev/null || echo 0)"
+  [ "$size" -gt "$max" ] || return 0
+  i="$keep"
+  while [ "$i" -gt 1 ]; do
+    [ -f "$f.$((i - 1))" ] && mv -f "$f.$((i - 1))" "$f.$i"
+    i=$((i - 1))
+  done
+  cp -f "$f" "$f.1" 2>/dev/null || true
+  : >"$f"
+  say "rotated $(basename "$f") at ${size} bytes"
+}
+
 # Item 181: probe the cheap health route, not `/` (which renders the page).
 # The old probe allowed 2 s; a build stall pushed the page past it and the
 # watchdog killed healthy processes. The health route never builds, so a 5 s
@@ -208,6 +226,8 @@ run_loop() {
     say "stop marker present; staying idle until it is removed"
   fi
   while true; do
+    rotate_log "$LOG" 10485760 3
+    rotate_log "$SUP_LOG" 1048576 2
     if [ -f "$STOP_MARK" ]; then
       sleep "$PROBE_SECS"
       continue

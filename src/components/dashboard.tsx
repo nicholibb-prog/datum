@@ -27,32 +27,25 @@ import type { GeoEvent, Snapshot } from "@/lib/types";
  * request under load is not an outage. Three misses in a row is.
  */
 const OFFLINE_AFTER_MISSES = 3;
+/** Upper bound on one poll; a socket that never settles must count as a miss. */
+const POLL_TIMEOUT_MS = 15_000;
 
-export function Dashboard({ initial }: { initial: Snapshot }) {
-  const [snap, setSnap] = useState(initial);
-  const [desk, setDesk] = useState("all");
-  const [query, setQuery] = useState("");
-  const [mustOnly, setMustOnly] = useState(false);
-  const [physical, setPhysical] = useState(false);
-  const [stack, setStack] = useState<Shell[]>([]);
-  const [zone, setZone] = useState("UTC");
-  const [clock, setClock] = useState("");
-  const [mountedAt] = useState(() => Date.now());
-  const [offline, setOffline] = useState(false);
-  const misses = useRef(0);
-
+/**
+ * The clock ticks once a second. It is its own component so the tick re-renders
+ * one paragraph, not the whole desk (2k rows) every second (item 86).
+ */
+function Clock() {
+  const [text, setText] = useState("");
   useEffect(() => {
     const tick = () => {
-      setZone(viewerZone());
-      const now = new Date();
-      setClock(
+      setText(
         new Intl.DateTimeFormat("en-GB", {
           hour: "2-digit",
           minute: "2-digit",
           second: "2-digit",
           hourCycle: "h23",
           timeZoneName: "short",
-        }).format(now),
+        }).format(new Date()),
       );
     };
     const kick = window.setTimeout(tick, 0);
@@ -62,13 +55,36 @@ export function Dashboard({ initial }: { initial: Snapshot }) {
       window.clearInterval(timer);
     };
   }, []);
+  return <p>{text || "Clock"}</p>;
+}
+
+export function Dashboard({ initial }: { initial: Snapshot }) {
+  const [snap, setSnap] = useState(initial);
+  const [desk, setDesk] = useState("all");
+  const [query, setQuery] = useState("");
+  const [mustOnly, setMustOnly] = useState(false);
+  const [physical, setPhysical] = useState(false);
+  const [stack, setStack] = useState<Shell[]>([]);
+  const [zone, setZone] = useState("UTC");
+  const [mountedAt] = useState(() => Date.now());
+  const [offline, setOffline] = useState(false);
+  const misses = useRef(0);
+
+  useEffect(() => {
+    // Deferred one tick: setting state synchronously in an effect is the lint
+    // error globe-view already documents; zone only needs to settle post-mount.
+    const kick = window.setTimeout(() => setZone(viewerZone()), 0);
+    return () => window.clearTimeout(kick);
+  }, []);
 
   useEffect(() => {
     let stop = false;
     let timer = 0;
     const pull = async (): Promise<"fetching" | "settled" | undefined> => {
+      const controller = new AbortController();
+      const cutoff = window.setTimeout(() => controller.abort(), POLL_TIMEOUT_MS);
       try {
-        const response = await fetch("/api/events", { cache: "no-store" });
+        const response = await fetch("/api/events", { cache: "no-store", signal: controller.signal });
         if (!response.ok) {
           misses.current += 1;
           if (!stop && misses.current >= OFFLINE_AFTER_MISSES) setOffline(true);
@@ -105,6 +121,8 @@ export function Dashboard({ initial }: { initial: Snapshot }) {
         misses.current += 1;
         if (!stop && misses.current >= OFFLINE_AFTER_MISSES) setOffline(true);
         return "fetching";
+      } finally {
+        window.clearTimeout(cutoff);
       }
     };
     const loop = () => {
@@ -231,7 +249,7 @@ export function Dashboard({ initial }: { initial: Snapshot }) {
           </div>
         </div>
         <div className="status">
-          <p>{clock || "Clock"}</p>
+          <Clock />
           <p>{counts.mustSee} must see · updated {updated}</p>
           <p>{healthLine} {offline ? "The browser could not reach the desk." : ""}</p>
           <p className="ledger-line" title="Every parsed item is shown, logged as a duplicate, or logged with a reason.">{accounted}</p>
