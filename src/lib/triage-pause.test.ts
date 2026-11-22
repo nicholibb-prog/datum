@@ -1,0 +1,32 @@
+import { describe, expect, it } from "vitest";
+
+import { BudgetGuard } from "@/lib/triage-budget";
+import { runTriageLane } from "@/lib/triage-lane-run";
+import { TriageLedger } from "@/lib/triage-ledger";
+
+const OK_MEM = { totalKb: 1_000_000, availableKb: 400_000 };
+const ENV = { OKKIN_BATCH_SIZE: "4", OKKIN_COOLDOWN_MS: "0", DEEPSEEK_BATCH_SIZE: "25", OLLAMA_HOST: "127.0.0.1:11434" };
+
+it("reports a spent budget before any row needs DeepSeek", async () => {
+  const doFetch = (async (input: RequestInfo | URL) => {
+    const url = String(input);
+    if (url.endsWith("/api/tags")) return Response.json({ models: [{ name: "okkin-lite:latest", parameter_size: "9.0B" }] });
+    if (url.endsWith("/api/generate")) return Response.json({ response: JSON.stringify({ lanes: { a: "other" } }) });
+    return new Response("no", { status: 404 });
+  }) as unknown as typeof fetch;
+  const morning = Date.UTC(2026, 10, 21, 16, 0);
+  const budget = new BudgetGuard(null, 0.1);
+  budget.settle(budget.reserve(0.1, morning)!, 0.1);
+  const run = await runTriageLane([{ id: "a", title: "calm", outlet: "BBC" }], {
+    env: ENV,
+    ledger: new TriageLedger(null),
+    mem: OK_MEM,
+    doFetch,
+    budget,
+    now: morning + 60_000,
+  });
+  expect(run.deepseek.paused).toBe(true);
+  expect(run.deepseek.reason).toContain("next MT day");
+  expect(run.sortedLocally).toBe(1);
+  expect(run.deepseekAnswered).toBe(0);
+});

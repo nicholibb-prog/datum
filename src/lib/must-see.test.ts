@@ -1,0 +1,149 @@
+import { describe, expect, it } from "vitest";
+
+import { reasonsFromTitle, sealFacts } from "@/lib/must-see";
+import { assemble } from "@/lib/assemble";
+import type { RawItem } from "@/lib/types";
+
+const NOW = Date.parse("2026-11-02T22:00:00.000Z");
+
+function item(overrides: Partial<RawItem> & Pick<RawItem, "title" | "url">): RawItem {
+  return {
+    seenAt: "2026-11-02T21:00:00.000Z",
+    outlet: "BBC News",
+    outletCountry: "GBR",
+    outletClass: "broadcaster",
+    language: "en",
+    layer: "political",
+    locationName: null,
+    lat: null,
+    lon: null,
+    countryIso3: null,
+    datasetAlert: false,
+    ...overrides,
+  };
+}
+
+describe("material rules", () => {
+  it("flags a fatality title and seals it only when two listed outlets carry it", () => {
+    const title = "Russian bombing kills 26 people at Ukraine aid centre, Kyiv says";
+    expect(reasonsFromTitle(title)).toContain("reported_fatalities");
+    const alone = assemble([item({ title, url: "https://www.bbc.co.uk/news/articles/one" })], [], NOW);
+    expect(alone[0]?.mustSee).toBe(false);
+    const paired = assemble(
+      [
+        item({ title, url: "https://www.bbc.co.uk/news/articles/one" }),
+        item({
+          title,
+          url: "https://www.theguardian.com/world/2026/nov/02/aid-centre",
+          outlet: "The Guardian",
+          outletClass: "local_press",
+        }),
+      ],
+      [],
+      NOW,
+    );
+    expect(paired).toHaveLength(1);
+    expect(paired[0]?.mustSee).toBe(true);
+    expect(paired[0]?.mustSeeReasons).toContain("reported_fatalities");
+    expect(paired[0]?.corroboration).toBe("multi");
+  });
+
+  it("keeps an OFAC notice from an official source on the rail, sealed only with a desk or a place", () => {
+    const events = assemble(
+      [
+        item({
+          title: "Notice of OFAC Sanctions Action",
+          url: "https://www.federalregister.gov/documents/2026/11/02/2026-00001/notice",
+          outlet: "Federal Register",
+          outletClass: "official",
+          outletCountry: "USA",
+        }),
+      ],
+      [],
+      NOW,
+    );
+    // READY.md #1: must-see needs a country or a desk, so the official lane
+    // keeps the row but does not seal it; the reason is still recorded.
+    expect(events[0]?.mustSee).toBe(false);
+    expect(events[0]?.mustSeeReasons).toContain("sanctions_package");
+    expect(events[0]?.countryIso3).toBeNull();
+    expect(events[0]?.officialAnchor).toBe(true);
+  });
+
+  it("keeps a single-source fatality and drops soft news", () => {
+    const gaza = assemble(
+      [item({ title: "Four killed in Gaza after an embankment collapsed onto tents", url: "https://www.bbc.co.uk/news/articles/gaza-toll" })],
+      [],
+      NOW,
+    );
+    expect(gaza).toHaveLength(1);
+    expect(gaza[0]?.mustSee).toBe(false);
+    expect(gaza[0]?.mentionedIso3).toContain("PSE");
+    expect(gaza[0]?.themes).toContain("levant_iran");
+    const soft = assemble(
+      [item({ title: "Cruise ship pianist rescued from the Pacific", url: "https://www.bbc.co.uk/news/articles/pianist" })],
+      [],
+      NOW,
+    );
+    expect(soft).toHaveLength(0);
+  });
+
+  it("seals Turkey, Kushner, and Taiwan only when two listed outlets carry the desk", () => {
+    const titles = [
+      ["Turkey and NATO hold Black Sea military talks", "turkey_nato_black_sea"],
+      ["Jared Kushner envoy discusses the Abraham Accords", "kushner_public"],
+      ["Taiwan Strait PLA drills near Taipei", "taiwan_strait"],
+    ] as const;
+    for (const [title, desk] of titles) {
+      const alone = assemble([item({ title, url: "https://www.bbc.co.uk/news/articles/desk-one" })], [], NOW);
+      expect(alone[0]?.themes).toContain(desk);
+      expect(alone[0]?.mustSee).toBe(false);
+      const paired = assemble(
+        [
+          item({ title, url: "https://www.bbc.co.uk/news/articles/desk-one" }),
+          item({
+            title,
+            url: "https://www.theguardian.com/world/desk-two",
+            outlet: "The Guardian",
+            outletClass: "local_press",
+          }),
+        ],
+        [],
+        NOW,
+      );
+      expect(paired[0]?.mustSee).toBe(true);
+      expect(paired[0]?.mustSeeReasons).toContain("named_desk");
+    }
+  });
+
+  it("does not treat a nuclear-family phrase as a nuclear event", () => {
+    expect(reasonsFromTitle("The nuclear family remains a polling topic")).not.toContain("nuclear_or_radiological");
+    const events = assemble(
+      [
+        item({
+          title: "Bureau of Industry and Security issues an export control rule for NVIDIA chips",
+          url: "https://www.federalregister.gov/documents/2026/11/02/2026-00002/chips",
+          outlet: "Federal Register",
+          outletClass: "official",
+          outletCountry: "USA",
+        }),
+      ],
+      [],
+      NOW,
+    );
+    expect(events[0]?.mustSeeReasons).toContain("export_control_rule");
+    expect(events[0]?.themes).toContain("semiconductors");
+  });
+
+  it("states the seal gate without a verdict on the claim", () => {
+    expect(
+      sealFacts({ reasons: ["reported_fatalities"], official: false, domainCount: 1, dataset: false, mustSee: false }),
+    ).toBe("Fatalities reported. 1 listed domain. A seal needs an official record, two listed domains, or a dataset alert.");
+    expect(
+      sealFacts({ reasons: ["sanctions_package"], official: true, domainCount: 1, dataset: false, mustSee: true }),
+    ).toBe("Sanctions notice. Official record. Marked must see.");
+    expect(sealFacts({ reasons: [], official: false, domainCount: 0, dataset: false, mustSee: false })).toBe(
+      "No material rule matched this title.",
+    );
+  });
+});

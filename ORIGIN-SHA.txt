@@ -1,0 +1,8 @@
+# Mismatch, stated as-is.
+# The upload was labeled 84482572e1c29b93a47a64aeee1a4d490f3bdc0b.
+# git cat-file could not see that object in this repository.
+# The zip's ORIGIN-SHA.txt contained c24b5d9548b66b469ee976af4de0bd009fdb2447.
+# That sha is the earlier checkout "Fill the rail...", and the zip tree is not that commit.
+# This branch imported the zip contents; it does not pretend either sha is the other.
+imported-zip-labeled-84482572e1c29b93a47a64aeee1a4d490f3bdc0b
+zip-file-said-c24b5d9548b66b469ee976af4de0bd009fdb2447

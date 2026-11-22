@@ -1,0 +1,152 @@
+export interface LagWindows {
+  windowMs: number;
+  /** Rows with a publish time and a shown time inside the window. */
+  n: number;
+  medianMs: number | null;
+  p95Ms: number | null;
+  maxMs: number | null;
+  fetchedMedianMs: number | null;
+  /** Rows inside the window with no publish time: counted, never dropped. */
+  noPublish: number;
+  /** Rows whose publish time is older than BACKLOG_MS: first-poll history, not news. */
+  backlog: number;
+}
+
+export interface FreshnessItem {
+  id: string;
+  publishedAt: number | null;
+  fetchedAt: number | null;
+  shownAt: number;
+  synthetic: boolean;
+  /** Set once the item reached a published snapshot (see freshness-store). */
+  shown?: boolean;
+}
+export interface FreshnessReport {
+  generatedAt: number;
+  last30m: LagWindows;
+  last24h: LagWindows;
+  all: LagWindows;
+  items: number;
+  noPublish: number;
+  p95GoalMs: number;
+  goalMet: boolean;
+  /** The p95 used for goalMet: last24h once it has rows, else last30m. */
+  basis: "last24h" | "last30m";
+  /** t2468 (iter 1): rows fetched with a feed stamp that later moved (measurement only). */
+  unstableStamps?: number;
+}
+
+export const LAG_30M_MS = 30 * 60_000;
+export const LAG_24H_MS = 24 * 60 * 60_000;
+/** t2456u: Nick's goal is p95 under 20 minutes (was 5 min until t2456u). */
+export const P95_GOAL_MS = 20 * 60_000;
+/** Beyond this publish-to-shown lag a row is first-poll backlog, not fresh news. */
+export const BACKLOG_MS = 30 * 60_000;
+/** Don't grow the buffer forever: 24 h of rows is all the 24 h window needs. */
+export const MAX_SAMPLES = 5_000;
+/**
+ * geo-p95: a feed stamp newer than the moment we first fetched the row is not
+ * news-to-map lag, it is clock skew or a backdated stamp. When the stamp leads
+ * the first fetch by more than this, "when the news was available to us" is
+ * the fetch time, not the stamp.
+ */
+export const CLOCK_SKEW_MS = 2 * 60_000;
+
+/** Nearest-rank percentile over already sorted numbers (p in (0,1]). */
+export function percentile(sorted: number[], p: number): number | null {
+  if (sorted.length === 0) return null;
+  const rank = Math.ceil(p * sorted.length) - 1;
+  const index = Math.min(sorted.length - 1, Math.max(0, rank));
+  return sorted[index] ?? null;
+}
+
+/** Nearest-rank median (same rule as p95, so the two are comparable). */
+export function median(values: number[]): number | null {
+  return percentile([...values].sort((a, b) => a - b), 0.5);
+}
+
+/** "3m 12s" for a lag in ms; "--" when there is no row yet. */
+export function formatLag(ms: number | null): string {
+  if (ms == null || !Number.isFinite(ms)) return "--";
+  const total = Math.max(0, Math.round(ms / 1_000));
+  const minutes = Math.floor(total / 60);
+  const seconds = total % 60;
+  return minutes > 0 ? `${minutes}m ${String(seconds).padStart(2, "0")}s` : `${seconds}s`;
+}
+
+/** One short dashboard line: median/p95 per window, plus items with no publish time. */
+export function freshnessLine(report: FreshnessReport): string {
+  const part = (label: string, w: LagWindows) =>
+    `${label} median ${formatLag(w.medianMs)} · p95 ${formatLag(w.p95Ms)} (${w.n}${w.noPublish ? ` + ${w.noPublish} no time` : ""}${w.backlog ? ` + ${w.backlog} backlog` : ""})`;
+  return `Freshness ${part("30m", report.last30m)} · ${part("24h", report.last24h)} ${report.goalMet ? "· goal met" : "· over 20 min"}`;
+}
+
+/**
+ * t2469: the waiting half of the lag. Median published->fetched per window is
+ * how long a row sat on the graph before this desk asked for it; if that is the
+ * large leg, the fix is poll cadence, not the pipeline.
+ */
+export function fetchedLine(report: FreshnessReport): string {
+  return `Fetch wait 30m median ${formatLag(report.last30m.fetchedMedianMs)} · 24h median ${formatLag(report.last24h.fetchedMedianMs)}`;
+}
+
+function windowOf(items: FreshnessItem[], now: number, windowMs: number): LagWindows {
+  const inWindow = items.filter((item) => !item.synthetic && now - item.shownAt <= windowMs && item.shownAt <= now + 1_000);
+  const lag: number[] = [];
+  const fetched: number[] = [];
+  let noPublish = 0;
+  let backlog = 0;
+  for (const item of inWindow) {
+    if (item.publishedAt == null) {
+      noPublish += 1;
+      continue;
+    }
+    const shownLag = Math.max(0, item.shownAt - item.publishedAt);
+    // geo-p95: a feed stamp that runs ahead of our first fetch is not lag for
+    // the map to answer for; measure from when we could first have seen it.
+    const skewed = item.fetchedAt != null && item.publishedAt - item.fetchedAt > CLOCK_SKEW_MS;
+    const lagMs = skewed ? Math.max(0, item.shownAt - item.fetchedAt!) : shownLag;
+    // A backlog row is an item the source published long before this process
+    // first saw it (a feed's whole history on first poll, or a late new feed).
+    // It is not evidence of how fast a NEW report reaches the map, so it is
+    // counted on its own (like no-publish rows) instead of skewing the median.
+    if (lagMs > BACKLOG_MS) {
+      backlog += 1;
+      continue;
+    }
+    lag.push(lagMs);
+    if (item.fetchedAt != null) fetched.push(Math.max(0, item.fetchedAt - item.publishedAt));
+  }  lag.sort((a, b) => a - b);
+  fetched.sort((a, b) => a - b);
+  return {
+    windowMs,
+    n: lag.length,
+    medianMs: percentile(lag, 0.5),
+    p95Ms: percentile(lag, 0.95),
+    maxMs: lag.length ? lag[lag.length - 1]! : null,
+    fetchedMedianMs: percentile(fetched, 0.5),
+    noPublish,
+    backlog,
+  };
+}
+
+/** The full report: 30 min, 24 h and everything held, plus the goal flag. */
+export function freshnessReport(items: FreshnessItem[], now: number): FreshnessReport {
+  const live = items.filter((item) => !item.synthetic);
+  const last30m = windowOf(live, now, LAG_30M_MS);
+  const last24h = windowOf(live, now, LAG_24H_MS);
+  const all = windowOf(live, now, Number.MAX_SAFE_INTEGER);
+  const basis: "last24h" | "last30m" = last24h.n > 0 ? "last24h" : "last30m";
+  const chosen = basis === "last24h" ? last24h : last30m;
+  return {
+    generatedAt: now,
+    last30m,
+    last24h,
+    all,
+    items: live.length,
+    noPublish: windowOf(live, now, LAG_24H_MS).noPublish,
+    p95GoalMs: P95_GOAL_MS,
+    goalMet: chosen.p95Ms != null && chosen.p95Ms <= P95_GOAL_MS,
+    basis,
+  };
+}

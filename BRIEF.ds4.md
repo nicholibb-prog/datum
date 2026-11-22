@@ -1,0 +1,10 @@
+Rules: never expose Nick's SSN, passwords, keys/tokens, or card/bank numbers. secrets=none.
+Repo ~/datum (geo news map, Next.js; server is STOPPED, do not start it). Nick's goal: maximum coverage, cheapest cost, DeepSeek spend 5-10 cents a day. Today the triage pass runs about 4.3 times a minute and costs about $0.45/hour (about 1,500 crew-lite calls/hour). See out-t2538/RESULT.md for the ledger fix already made. Build:
+1. Passes every 15 minutes (configurable; must stay under 20 min freshness). Polling feeds can stay as is.
+2. First-pass sort and dedupe of ALL new items by free local Ollama at http://127.0.0.1:11434 (pick the smallest suitable model from /api/tags, e.g. okkin-lite or a 4b; think off, small num_ctx, keep_alive short). Short batches with a cool-down between batches. Skip the Okkin lane while host RAM is above a configurable limit (default 70%); items wait, never dropped. If Ollama is down, items wait.
+3. Only items Okkin marks escalate / important / ambiguous go to DeepSeek Flash via crew-lite, many items per call (batched).
+4. Dedupe: an item already sorted (ledger) never goes to Okkin or DeepSeek again.
+5. Hard daily DeepSeek budget guard, default $0.10 per MT calendar day, persisted to disk so restarts do not reset it; when hit, DeepSeek sorting pauses until the next day and items wait (nothing dropped).
+6. Bound the ledger (cap entries or age, e.g. 30 days) without re-asking about kept rows.
+7. Add free sources only if they need no key or signup (list what you added).
+Tests (fail first, then pass): pass interval, dedupe, batching, budget guard pause and next-day resume, ledger bound, Okkin-down and RAM-high wait, and one test showing estimated DeepSeek spend under $0.10/day at current volume (state the numbers used). Run the full suite, tsc and eslint. Rebuild with npm run build if the start script needs it. Write out-t2548/RESULT.md: files changed, test counts, config names and defaults, estimated Okkin calls/hour and DeepSeek calls/hour and dollars/day.

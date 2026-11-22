@@ -1,0 +1,83 @@
+import { spawn } from "node:child_process";
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+
+import { healthRequest, summarizeRequest } from "../src/lib/okkin.ts";
+
+const pidFile = "data/okkin-ollama.pid";
+const command = process.argv[2] ?? "health";
+
+if (command === "health") {
+  const req = healthRequest(process.env);
+  const response = await fetch(req.url, { headers: req.headers, signal: AbortSignal.timeout(4_000) });
+  process.stdout.write(`${response.ok ? "ok" : "down"} ${response.status}\n`);
+  process.exit(response.ok ? 0 : 1);
+}
+
+if (command === "start") {
+  healthRequest({ ...process.env, OLLAMA_HOST: "127.0.0.1:11434" });
+  mkdirSync("data", { recursive: true, mode: 0o700 });
+  const child = spawn("ollama", ["serve"], {
+    detached: true,
+    stdio: "ignore",
+    env: { ...process.env, OLLAMA_HOST: "127.0.0.1:11434" },
+  });
+  child.unref();
+  if (!child.pid) {
+    process.stderr.write("Ollama did not start. Install Ollama and bind it to 127.0.0.1:11434.\n");
+    process.exit(1);
+  }
+  writeFileSync(pidFile, `${child.pid}\n`, { mode: 0o600 });
+  process.stdout.write(`started ${child.pid} on 127.0.0.1:11434\n`);
+  process.exit(0);
+}
+
+if (command === "stop") {
+  if (!existsSync(pidFile)) {
+    process.stderr.write("No Okkin pid file. If you started ollama serve yourself, stop that process.\n");
+    process.exit(1);
+  }
+  const pid = Number(readFileSync(pidFile, "utf8").trim());
+  let cmdline = "";
+  try {
+    cmdline = readFileSync(`/proc/${pid}/cmdline`, "utf8");
+  } catch {
+    rmSync(pidFile, { force: true });
+    process.stderr.write("The recorded process is gone.\n");
+    process.exit(1);
+  }
+  if (!cmdline.includes("ollama")) {
+    process.stderr.write("Refusing to stop a process that is not ollama.\n");
+    process.exit(1);
+  }
+  process.kill(pid, "SIGTERM");
+  rmSync(pidFile, { force: true });
+  process.stdout.write("stopped\n");
+  process.exit(0);
+}
+
+if (command === "summarize") {
+  const prompt = process.argv.slice(3).join(" ").trim();
+  if (!prompt) {
+    process.stderr.write('usage: npm run okkin -- summarize "headline"\n');
+    process.exit(1);
+  }
+  const req = summarizeRequest(prompt, process.env);
+  const response = await fetch(req.url, {
+    method: "POST",
+    headers: req.headers,
+    body: req.body,
+    signal: AbortSignal.timeout(120_000),
+    redirect: "error",
+  });
+  if (!response.ok) {
+    process.stderr.write(`Ollama on 127.0.0.1 returned ${response.status}\n`);
+    process.exit(1);
+  }
+  const payload = (await response.json()) as { response?: unknown };
+  const text = typeof payload.response === "string" ? payload.response : "";
+  process.stdout.write(`${text}\n`);
+  process.exit(0);
+}
+
+process.stderr.write("usage: npm run okkin -- health|start|stop|summarize\n");
+process.exit(1);

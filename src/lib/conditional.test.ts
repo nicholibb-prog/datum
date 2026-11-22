@@ -1,0 +1,76 @@
+import { afterEach, describe, expect, it, vi } from "vitest";
+
+import { testRefreshFeed } from "@/lib/cache";
+import type { Feed } from "@/lib/feeds";
+
+const now = Date.parse("2026-11-15T12:00:00Z");
+
+function feedFor(id: string, intervalMs: number): Feed {
+  return {
+    id,
+    label: id,
+    url: `https://example-${id}.test/rss`,
+    outlet: id,
+    outletCountry: null,
+    outletClass: "wire",
+    language: "en",
+    layer: "political",
+    intervalMs,
+    kind: "rss",
+  };
+}
+
+const rss = `<?xml version="1.0"?><rss version="2.0"><channel><title>t</title>
+<item><title>Fresh item</title><link>https://example.test/a</link><pubDate>Mon, 15 Nov 2026 11:58:00 GMT</pubDate></item>
+</channel></rss>`;
+
+function headersOf(call: unknown[]): Record<string, string> {
+  const init = call[1] as { headers?: Record<string, string> } | undefined;
+  return init?.headers ?? {};
+}
+
+afterEach(() => {
+  vi.restoreAllMocks();
+});
+
+describe("conditional requests", () => {
+  it("sends If-None-Match and If-Modified-Since from the stored validators", async () => {
+    const feed = feedFor(`c${Date.now()}`, 60_000);
+    const fetchMock = vi.fn(async () => new Response(rss, {
+      status: 200,
+      headers: { etag: 'W/"v1"', "last-modified": "Sat, 15 Nov 2026 11:00:00 GMT" },
+    }));
+    vi.stubGlobal("fetch", fetchMock);
+
+    const slot = await testRefreshFeed(feed, now);
+    expect(slot.etag).toBe('W/"v1"');
+    expect(slot.modified).toBe("Sat, 15 Nov 2026 11:00:00 GMT");
+    expect(slot.items.length).toBe(1);
+    expect(headersOf(fetchMock.mock.calls[0]!).etag).toBeUndefined();
+
+    fetchMock.mockImplementationOnce(async () => new Response(null, {
+      status: 304,
+      headers: { etag: 'W/"v1"' },
+    }));
+    const again = await testRefreshFeed(feed, now + 60_000, true);
+    const sent = headersOf(fetchMock.mock.calls[1]!);
+    expect(sent["if-none-match"]).toBe('W/"v1"');
+    expect(sent["if-modified-since"]).toBe("Sat, 15 Nov 2026 11:00:00 GMT");
+    // 304 is no work: the previous items and validators stay.
+    expect(again.items.length).toBe(1);
+    expect(again.error).toBeNull();
+    expect(again.etag).toBe('W/"v1"');
+  });
+
+  it("schedules a wire 60-120 s later and a slow feed at 300 s", async () => {
+    const wire = feedFor(`w${Date.now()}`, 60_000);
+    vi.stubGlobal("fetch", vi.fn(async () => new Response(rss, { status: 200 })));
+    const fast = await testRefreshFeed(wire, now);
+    expect(fast.nextAt).toBeGreaterThanOrEqual(now + 60_000);
+    expect(fast.nextAt).toBeLessThanOrEqual(now + 120_000);
+
+    const slow = { ...feedFor(`s${Date.now()}`, 30 * 60_000), outletClass: "local_press" as const };
+    const later = await testRefreshFeed(slow, now);
+    expect(later.nextAt).toBeLessThanOrEqual(now + 300_000 + 54_000);
+  });
+});
