@@ -2,7 +2,7 @@ import { unzipSync, strFromU8 } from "fflate";
 
 import { buildDesk } from "@/lib/assemble";
 import { deskKeyState, deskState, markDirty, publishDesk, readDesk, lastPublishedAt } from "@/lib/desk-store";
-import { BROWSER_AGENT, FEEDS, GDELT_INDEX, USER_AGENT, type Feed } from "@/lib/feeds";
+import { BROWSER_AGENT, FEEDS, GDELT_INDEX, USER_AGENT, feedTimeoutMs, type Feed } from "@/lib/feeds";
 import { beginHostFetch, finishHostFetch, hostDelayMs, parseRetryAfter, releaseHost, type HostBackoff } from "@/lib/host-backoff";
 import { ruleTriage } from "@/lib/classify";
 import type { Triage } from "@/lib/okkin";
@@ -115,6 +115,37 @@ export const OKKIN_KICK_MS = OKKIN_TIMER_MS;
 /** t2468: ceiling on one pass's offer; the offer itself is the open queue depth. */
 export const OKKIN_BACKLOG_CAP = 1_500;
 const OKKIN_TRIED_MAX = 20_000;
+/**
+ * Item 212/156: a hard ceiling on the per-url side tables (triage annotations,
+ * summaries, call records, and the feed-stamp memo). They are keyed by URL and
+ * nothing ever removed an entry, so a long-lived process grows by every row it
+ * has ever seen. The cap is far above the live window (~4-5k rows), so it only
+ * evicts history, never current rows; an evicted row keeps its ledger entry and
+ * is simply shown untriaged if it ever comes back.
+ */
+const SIDE_TABLE_MAX = 25_000;
+
+/** Evicts the oldest inserted keys until the table is at `max` entries. */
+export function boundMap<K, V>(map: Map<K, V>, max = SIDE_TABLE_MAX): void {
+  let excess = map.size - max;
+  if (excess <= 0) return;
+  for (const key of map.keys()) {
+    if (excess-- <= 0) break;
+    map.delete(key);
+  }
+}
+
+/** Same bound for the plain objects the desk persists in its bag. */
+export function boundRecord<V>(record: Record<string, V>, max = SIDE_TABLE_MAX): Record<string, V> {
+  const keys = Object.keys(record);
+  let excess = keys.length - max;
+  if (excess <= 0) return record;
+  for (const key of keys) {
+    if (excess-- <= 0) break;
+    delete record[key];
+  }
+  return record;
+}
 /**
  * t2468: the persistent triage ledger. Answers survive restarts, so the
  * ~10k-18k tiny DeepSeek calls/hour spent re-triaging rows that were already
@@ -273,6 +304,7 @@ async function fetchUpstream(
   limit: number,
   now: number,
   userAgent: string = USER_AGENT,
+  timeoutMs: number = 12_000,
 ): Promise<Upstream> {
   const host = hostOf(url);
   const gates = bag().hosts;
@@ -283,7 +315,7 @@ async function fetchUpstream(
   try {
     const response = await fetch(url, {
       headers: { "user-agent": userAgent, accept: "*/*", ...headers },
-      signal: AbortSignal.timeout(12_000),
+      signal: AbortSignal.timeout(timeoutMs),
       cache: "no-store",
       redirect: "follow",
     });
@@ -369,8 +401,10 @@ function recordFreshRows(items: RawItem[], now: number): void {
     if (published != null) {
       const marks = (bag().stamped ??= new Map());
       const first = marks.get(item.url);
-      if (first == null) marks.set(item.url, published);
-      else if (first !== published) noteUnstableStamp(store, item.url, canonical);
+      if (first == null) {
+        marks.set(item.url, published);
+        boundMap(marks);
+      } else if (first !== published) noteUnstableStamp(store, item.url, canonical);
     }
   }
 }
@@ -393,7 +427,14 @@ async function refreshFeed(feed: Feed, now: number): Promise<void> {
   if (slot.etag) headers["if-none-match"] = slot.etag;
   if (slot.modified) headers["if-modified-since"] = slot.modified;
   try {
-    const response = await fetchUpstream(feed.url, headers, 2_000_000, now, feed.agent === "browser" ? BROWSER_AGENT : USER_AGENT);
+    const response = await fetchUpstream(
+      feed.url,
+      headers,
+      2_000_000,
+      now,
+      feed.agent === "browser" ? BROWSER_AGENT : USER_AGENT,
+      feedTimeoutMs(feed),
+    );
     if (response.retryAt != null && (response.status === 0 || response.status === 429 || response.status === 403)) {
       bag().slots.set(feed.id, {
         ...slot,
@@ -604,14 +645,30 @@ function hotRank(feed: Feed): number {
 }
 
 
+/**
+ * Item 175: a timeout on the latest attempt does not erase content that is
+ * still fresh. Health used to call a feed failed the moment one attempt
+ * errored, so 10 good items fetched two minutes ago counted as zero coverage.
+ */
+export function feedHealthOk(
+  slot: { fetchedAt?: number | null; error?: string | null } | undefined,
+  feed: Pick<Feed, "intervalMs">,
+  now = Date.now(),
+): boolean {
+  if (!slot?.fetchedAt) return false;
+  if (!slot.error) return true;
+  return now - slot.fetchedAt < Math.max(15 * 60_000, feed.intervalMs * 2);
+}
+
 function health(): FeedHealth[] {
   const state = bag();
+  const now = Date.now();
   const feeds = FEEDS.map((feed) => {
     const slot = state.slots.get(feed.id);
     return {
       id: feed.id,
       label: feed.label,
-      ok: Boolean(slot && slot.fetchedAt && !slot.error),
+      ok: feedHealthOk(slot, feed, now),
       error: slot?.error ?? null,
       fetchedAt: slot?.fetchedAt ?? null,
       count: slot?.items.length ?? 0,
@@ -928,9 +985,9 @@ export function startOkkinPass(
         queue[item.id] = waiting?.reason ?? "controversial";
       }
       const leftovers = offered.filter((item) => !settled.has(item.id)).length;
-      state.okkinSummaries = summaries;
-      state.okkinAnnotations = annotations;
-      state.okkinCalls = calls;
+      state.okkinSummaries = boundRecord(summaries);
+      state.okkinAnnotations = boundRecord(annotations);
+      state.okkinCalls = boundRecord(calls);
       // Items a model answered leave the queue; the rest stay for a retry.
       for (const id of result.byId.keys()) delete queue[id];
       state.okkinQueue = queue;
@@ -1079,8 +1136,8 @@ function cheapPass(state: Bag, items: { id: string; title: string; outlet: strin
         annotations[id] = triage;
         if (triage.summary) summaries[id] = triage.summary;
       }
-      state.okkinAnnotations = annotations;
-      state.okkinSummaries = summaries;
+      state.okkinAnnotations = boundRecord(annotations);
+      state.okkinSummaries = boundRecord(summaries);
       state.okkin = {
         ran: run.okkin.ran,
         model: run.okkin.model,

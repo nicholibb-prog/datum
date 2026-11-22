@@ -14,6 +14,13 @@ import type { Layer, OutletClass } from "@/lib/types";
  * /home/oc/geo-feed/work/probe-after.txt. `agent: "browser"` is used only for
  * hosts that reject the Datum user agent (US State Department).
  */
+/**
+ * Retired 2026-11-22 (feed audit): https://www.sabcnews.com/ fails TLS from
+ * this host (curl: status 000, certificate error) and
+ * https://www.securitycouncilreport.org/feed answers a Cloudflare challenge
+ * (403 "Just a moment...") after every retry. Both failed on every poll and
+ * spent the retry budget; restore only with a URL that answers 200.
+ */
 export interface WidenedFeed {
   id: string;
   label: string;
@@ -77,10 +84,8 @@ export const WIDENED_FEEDS: WidenedFeed[] = [
   w("folha", "Folha de S.Paulo", "https://feeds.folha.uol.com.br/mundo/rss.xml", "Folha de S.Paulo", "BRA", "local_press", 15),
   w("middleeastmonitor", "Middle East Monitor", "https://www.middleeastmonitor.com/feed/", "Middle East Monitor", "GBR", "local_press", 15),
   w("premium-times", "Premium Times", "https://www.premiumtimesng.com/feed/", "Premium Times", "NGA", "local_press", 15),
-  w("sabc", "SABC News", "https://www.sabcnews.com/sabcnews/feed/", "SABC News", "ZAF", "broadcaster", 15),
 
   w("reuters-world", "Reuters world", G + "site:reuters.com/world&hl=en-US&gl=US&ceid=US:en", "Reuters", null, "wire", 10, "rss", "political", "en", "no"),
-  w("securitycouncilreport", "Security Council Report", "https://www.securitycouncilreport.org/feed", "Security Council Report", null, "dataset", 60, "rss", "political", "en", "no"),
   w("thenewhumanitarian", "The New Humanitarian", "https://www.thenewhumanitarian.org/rss.xml", "The New Humanitarian", null, "local_press", 30),
   w("hrw", "Human Rights Watch", "https://www.hrw.org/rss/news", "Human Rights Watch", null, "local_press", 30),
   w("amnesty", "Amnesty International", "https://www.amnesty.org/en/latest/feed/", "Amnesty International", null, "local_press", 30),

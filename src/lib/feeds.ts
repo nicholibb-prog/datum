@@ -24,6 +24,19 @@ export interface Feed {
   verify?: "no";
   /** "browser" only for hosts that reject the Datum user agent. */
   agent?: "browser";
+  /** Per-feed fetch budget; item 1: one global 12 s value starved slow hosts. */
+  timeoutMs?: number;
+}
+
+/**
+ * Item 1: official and dataset portals answer slowly (multi-second origin
+ * renders, EU press corner), while wires are fast. A single 12 s budget meant
+ * a slow official feed was always marked failed even when its content arrived
+ * on the retry. Fast lanes keep the short budget; slow classes get 20 s.
+ */
+export function feedTimeoutMs(feed: Pick<Feed, "outletClass" | "timeoutMs">): number {
+  if (feed.timeoutMs) return feed.timeoutMs;
+  return feed.outletClass === "official" || feed.outletClass === "dataset" ? 20_000 : 12_000;
 }
 
 const MIN = 60_000;

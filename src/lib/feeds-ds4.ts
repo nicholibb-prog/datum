@@ -42,7 +42,6 @@ export const DS4_FEEDS: WidenedFeed[] = [
   { id: "amnesty-latest", label: "Amnesty International", url: "https://www.amnesty.org/en/latest/rss/", outlet: "Amnesty International", outletCountry: null, outletClass: "official", minutes: 60 },
   { id: "hrw-news", label: "Human Rights Watch", url: "https://www.hrw.org/rss/news", outlet: "Human Rights Watch", outletCountry: null, outletClass: "official", minutes: 60 },
   { id: "freedom-house", label: "Freedom House", url: "https://freedomhouse.org/rss.xml", outlet: "Freedom House", outletCountry: null, outletClass: "dataset", minutes: 120, verify: "no" },
-  { id: "ifes", label: "IFES (elections)", url: "https://www.ifes.org/rss.xml", outlet: "IFES", outletCountry: null, outletClass: "dataset", minutes: 120, verify: "no" },
   { id: "idea-intl", label: "International IDEA", url: "https://www.idea.int/rss.xml", outlet: "International IDEA", outletCountry: null, outletClass: "dataset", minutes: 120, verify: "no" },
   { id: "freedom-forum", label: "Freedom Forum", url: "https://www.freedomforum.org/feed/", outlet: "Freedom Forum", outletCountry: null, outletClass: "dataset", minutes: 120, verify: "no" },
   { id: "euractiv", label: "Euractiv", url: "https://www.euractiv.com/feed/", outlet: "Euractiv", outletCountry: null, outletClass: "local_press", minutes: 20 },
