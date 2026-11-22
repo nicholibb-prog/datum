@@ -9,6 +9,10 @@ const eslintConfig = defineConfig([
   globalIgnores([
     // Default ignores of eslint-config-next:
     ".next/**",
+    // Item 44: a verification build goes to `.next-verify`/`.next-prev` (see
+    // next.config.ts `distDir`), and linting generated chunks reported 11k
+    // problems that no one wrote.
+    ".next-*/**",
     "out/**",
     "build/**",
     "next-env.d.ts",

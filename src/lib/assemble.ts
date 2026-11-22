@@ -182,6 +182,19 @@ interface PreparedSet {
 }
 
 export function prepareLedger(raw: RawItem[]): PreparedSet {
+  const timing = Boolean(process.env.DATUM_TIMING);
+  const marks: Record<string, number> = {};
+  const mark = (name: string) => { if (timing) marks[name] = performance.now(); };
+  const report = (name: string) => {
+    if (!timing) return;
+    const now = performance.now();
+    const order = ["canon", "sort", "groups", "squads"];
+    const at = order.indexOf(name);
+    const prev = at > 0 ? marks[order[at - 1]!] ?? now : marks.canon ?? now;
+    console.error(`    prep ${name} ${(now - prev).toFixed(0)}ms`);
+    marks[name] = now;
+  };
+  mark("canon");
   const byUrl = new Map<string, Prepared>();
   // Rows merged by identical URL; walked after this loop so no single URL can
   // be counted twice (near-title merges re-use a survivor's own raw URL).
@@ -229,7 +242,9 @@ export function prepareLedger(raw: RawItem[]): PreparedSet {
   // t2397: sort by time first, then compare only against still-open groups
   // (those seen within TITLE_WINDOW). groups[] stays sorted by `at`, so the
   // earliest open group is known without scanning the closed ones.
+  report("canon");
   const sorted = [...byUrl.values()].sort((a, b) => rowTokens(a).at - rowTokens(b).at);
+  report("sort");
   const groups: Prepared[] = [];
   const nearGroups: Prepared[] = [];
   // t2397: a near-title pair that names different countries is not a duplicate
@@ -237,11 +252,18 @@ export function prepareLedger(raw: RawItem[]): PreparedSet {
   // reported, so consolidation cannot swallow a valid item.
   const splitOverCountry = new Set<string>();
   const countriesOf = (item: Prepared) => mentionCountries(item.title);
+  // Item 44: `groups` is sorted by `at` and only rows within TITLE_WINDOW can
+  // ever be near-duplicates, so one monotonically advancing cursor retires the
+  // closed prefix once. The scan used to start at 0 for every row, which made
+  // the whole pass quadratic in the number of retained rows.
+  let firstOpen = 0;
   for (const item of sorted) {
     // Original rule: the first surviving group in time order wins.
     let index = -1;
     let splitWith: Prepared | null = null;
-    for (let k = 0; k < groups.length; k += 1) {
+    const at = rowTokens(item).at;
+    while (firstOpen < groups.length && at - rowTokens(groups[firstOpen]!).at > TITLE_WINDOW) firstOpen += 1;
+    for (let k = firstOpen; k < groups.length; k += 1) {
       if (!nearDuplicate(groups[k]!, item)) continue;
       const theirs = countriesOf(groups[k]!);
       const mine = countriesOf(item);
@@ -271,7 +293,9 @@ export function prepareLedger(raw: RawItem[]): PreparedSet {
     // Keep groups[] ordered: the merged row keeps the earlier (first) stamp.
     groups[index] = merged;
   }
+  report("groups");
   for (const [canonical, urls] of bySquad) urlGroups.push([canonical, ...urls]);
+  report("squads");
   const inSquadAll = urlsOf(urlGroups);
   const unaccountedUrls = [...indexedUrls].filter((url) => url !== "" && !inSquadAll.has(url));
   return { items: groups, indexed, nearGroups, sameUrlRows, urlGroups, unaccountedUrls, unusable, splitOverCountry };

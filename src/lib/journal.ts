@@ -6,6 +6,8 @@
 import { appendFile, mkdir, readFile } from "node:fs";
 import { dirname } from "node:path";
 
+import { redactText } from "@/lib/redact";
+
 /** Under the desk's own data/ dir: /tmp is not writable for the service user. */
 export function journalPath(env: Record<string, string | undefined> = process.env): string {
   const raw = (env.DATUM_JOURNAL_FILE ?? "").trim();
@@ -16,7 +18,9 @@ export function journalPath(env: Record<string, string | undefined> = process.en
 
 export function journal(kind: "pass" | "boot" | "seed", fields: Record<string, unknown>): void {
   const file = journalPath();
-  const line = JSON.stringify({ t: Date.now(), kind, ...fields }) + "\n";
+  // Item 176: a journal row can carry a URL (feeds, errors) and the file is
+  // read by scripts and shipped in backups; mask auth material at the boundary.
+  const line = redactText(JSON.stringify({ t: Date.now(), kind, ...fields })) + "\n";
   mkdir(dirname(file), { recursive: true }, () => {
     appendFile(file, line, () => undefined);
   });

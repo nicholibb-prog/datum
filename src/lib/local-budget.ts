@@ -26,15 +26,18 @@ export interface BudgetRefusal {
 export class LocalBudget {
   private readonly hits = new Map<string, number[]>();
   private readonly busy = new Set<string>();
+  /** One model call at a time: the local daemon serves one GPU. */
+  private inFlight = 0;
 
   constructor(
     private readonly limit = DEFAULT_LIMIT,
     private readonly windowMs = DEFAULT_WINDOW_MS,
+    private readonly concurrency = 1,
   ) {}
 
   take(key: string, now = Date.now()): BudgetGrant | BudgetRefusal {
     const recent = (this.hits.get(key) ?? []).filter((at) => now - at < this.windowMs);
-    if (recent.length >= this.limit || this.busy.has(key)) {
+    if (recent.length >= this.limit || this.busy.has(key) || this.inFlight >= this.concurrency) {
       this.hits.set(key, recent);
       const oldest = recent[0];
       const waitMs = oldest == null ? 0 : this.windowMs - (now - oldest);
@@ -44,6 +47,7 @@ export class LocalBudget {
     recent.push(now);
     this.hits.set(key, recent);
     this.busy.add(key);
+    this.inFlight += 1;
     let released = false;
     return {
       ok: true,
@@ -51,14 +55,15 @@ export class LocalBudget {
         if (released) return;
         released = true;
         this.busy.delete(key);
+        this.inFlight = Math.max(0, this.inFlight - 1);
       },
     };
   }
 
   /** Test/ops helper: current budget state for one caller. */
-  state(key: string, now = Date.now()): { used: number; inFlight: boolean } {
+  state(key: string, now = Date.now()): { used: number; inFlight: boolean; global: number } {
     const recent = (this.hits.get(key) ?? []).filter((at) => now - at < this.windowMs);
-    return { used: recent.length, inFlight: this.busy.has(key) };
+    return { used: recent.length, inFlight: this.busy.has(key), global: this.inFlight };
   }
 }
 

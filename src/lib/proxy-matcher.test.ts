@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { matcherPattern } from "@/lib/proxy-matcher";
+import { matcherPattern, PROXY_MATCHER } from "@/lib/proxy-matcher";
 
 describe("proxy matcher (item 84)", () => {
   const match = (path: string): boolean => matcherPattern().test(path);
@@ -28,5 +28,17 @@ describe("proxy matcher (item 84)", () => {
     // A dot only counts when it looks like a file name at the end of the path.
     expect(match("/api/v1.2/events")).toBe(true);
     expect(match("/unlock/")).toBe(true);
+  });
+});
+
+describe("the matcher the framework actually parses (item 84)", () => {
+  it("is the literal Next reads, so the tested rule cannot drift", async () => {
+    const { readFileSync } = await import("node:fs");
+    const source = readFileSync("src/proxy.ts", "utf8");
+    const literal = source.match(/matcher:\s*\["([^"]+)"\]/)?.[1];
+    expect(literal).toBeDefined();
+    // Next requires a static string; this proves the static string and the
+    // tested pattern are the same value.
+    expect(literal?.replace(/\\\\/g, "\\")).toBe(PROXY_MATCHER);
   });
 });

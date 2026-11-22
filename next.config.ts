@@ -2,25 +2,17 @@ import type { NextConfig } from "next";
 
 const isDev = process.env.NODE_ENV === "development";
 
-const contentSecurityPolicy = [
-  "default-src 'self'",
-  `script-src 'self' 'unsafe-inline'${isDev ? " 'unsafe-eval'" : ""}`,
-  "style-src 'self' 'unsafe-inline'",
-  "img-src 'self' data: blob:",
-  "connect-src 'self'",
-  "font-src 'self'",
-  "object-src 'none'",
-  "base-uri 'self'",
-  "form-action 'self'",
-  // Dev preview in Cursor is an iframe. frame-ancestors 'none' paints that
-  // panel blank. Production still refuses to be framed.
-  isDev ? "frame-ancestors *" : "frame-ancestors 'none'",
-].join("; ");
-
 const nextConfig: NextConfig = {
+  // Item 172: the CSP is built per request in `src/proxy.ts`, because it now
+  // carries a nonce. A second policy here would be intersected by the browser
+  // and would silently drop the nonce sources.
   // npm run dev binds 127.0.0.1 unless DASH_TOKEN is set. The allow-list keeps
   // the dev socket working when the page is opened on that host.
   allowedDevOrigins: ["127.0.0.1"],
+  // A verification build can go somewhere other than `.next`, so a change can
+  // be proven on a second port while the live desk keeps serving the running
+  // build. Default stays `.next` for every normal start.
+  distDir: (process.env.DATUM_DIST_DIR ?? "").trim() || ".next",
   cacheComponents: false,
   turbopack: {
     rules: {
@@ -35,7 +27,6 @@ const nextConfig: NextConfig = {
       {
         source: "/:path*",
         headers: [
-          { key: "Content-Security-Policy", value: contentSecurityPolicy },
           { key: "X-Content-Type-Options", value: "nosniff" },
           { key: "Referrer-Policy", value: "strict-origin-when-cross-origin" },
           ...(isDev ? [] : [{ key: "X-Frame-Options", value: "DENY" }]),

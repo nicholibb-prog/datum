@@ -1,11 +1,34 @@
+import { createHash } from "node:crypto";
+
 import { summarizeLocal } from "@/lib/okkin";
 import { summarizeBudget } from "@/lib/local-budget";
 import { sameOriginRequest } from "@/lib/same-origin";
 
-/** Caller identity for the local budget: proxy header when present. */
+/**
+ * Caller identity for the local budget. `x-forwarded-for` is attacker-supplied
+ * on a loopback bind, so a caller could rotate it and never hit the budget; the
+ * key is the credential when there is one, and a single shared bucket when
+ * there is not. Only a hash is kept, so no value lives in memory or a log.
+ */
 function callerKey(request: Request): string {
-  const forwarded = (request.headers.get("x-forwarded-for") ?? "").split(",")[0]?.trim();
-  return forwarded || request.headers.get("x-real-ip") || "loopback";
+  const token = (request.headers.get("x-datum-token") ?? "").trim();
+  const cookie = request.headers.get("cookie") ?? "";
+  if (!token && !cookie) return "local";
+  return createHash("sha256").update(token || cookie).digest("hex").slice(0, 16);
+}
+
+/**
+ * Item 76: the headline is data. Strip control characters so a newline cannot
+ * start a new instruction, and drop any forged delimiter so a title cannot
+ * close the fence early.
+ */
+export function headlineData(raw: unknown): string {
+  return String(raw ?? "")
+    .replace(/[\u0000-\u001f\u007f]+/g, " ")
+    .replace(/<{3}\s*\/?\s*(END\s+)?HEADLINE\s*>{3}/gi, " ")
+    .replace(/\s+/g, " ")
+    .trim()
+    .slice(0, 400);
 }
 
 /**
@@ -45,7 +68,7 @@ export async function POST(request: Request) {
   }
   try {
     const body = (await request.json().catch(() => null)) as { title?: string } | null;
-    const title = (body?.title ?? "").trim().slice(0, 400);
+    const title = headlineData(body?.title);
     if (!title) return Response.json({ error: "A headline is required." }, { status: 400 });
     const result = await summarizeLocal(headlinePrompt(title));
     if (!result.ok) return Response.json({ error: result.error }, { status: 503 });

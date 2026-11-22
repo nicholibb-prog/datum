@@ -31,9 +31,13 @@ describe("local summarize budget (item 75)", () => {
     if (early.ok) early.release();
     expect(budget.take("a", 5_000).ok).toBe(false);
     // Past the window the slot is free again.
-    expect(budget.take("a", 21_000).ok).toBe(true);
-    // Another caller never shares the budget.
-    expect(budget.take("b", 21_000).ok).toBe(true);
+    const later = budget.take("a", 21_000);
+    expect(later.ok).toBe(true);
+    if (later.ok) later.release();
+    // Another caller never shares the *window* budget.
+    const another = budget.take("b", 21_000);
+    expect(another.ok).toBe(true);
+    if (another.ok) another.release();
   });
 
   it("release is idempotent so a double finally cannot free a busy slot twice", () => {
@@ -42,8 +46,30 @@ describe("local summarize budget (item 75)", () => {
     if (!grant.ok) throw new Error("expected a grant");
     grant.release();
     grant.release();
-    expect(budget.state("loopback", 0)).toEqual({ used: 1, inFlight: false });
+    expect(budget.state("loopback", 0)).toEqual({ used: 1, inFlight: false, global: 0 });
     // The one slot is spent on the window; a second caller for this key waits.
     expect(budget.take("loopback", 0).ok).toBe(false);
+  });
+});
+
+describe("one local model call at a time (item 75)", () => {
+  it("refuses a second caller while the first is in flight", () => {
+    const budget = new LocalBudget(6, 60_000, 1);
+    const first = budget.take("a", 0);
+    expect(first.ok).toBe(true);
+    if (!first.ok) return;
+    const other = budget.take("b", 0);
+    expect(other.ok).toBe(false);
+    if (!other.ok) expect(other.retryAfterSec).toBeGreaterThanOrEqual(1);
+    first.release();
+    expect(budget.take("b", 0).ok).toBe(true);
+  });
+
+  it("reports the global in-flight count", () => {
+    const budget = new LocalBudget();
+    const grant = budget.take("a", 0);
+    expect(budget.state("a", 0).global).toBe(1);
+    if (grant.ok) grant.release();
+    expect(budget.state("a", 0).global).toBe(0);
   });
 });

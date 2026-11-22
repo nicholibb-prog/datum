@@ -1369,8 +1369,15 @@ function publish(): void {
   const started = Date.now();
   changedAt = started;
   markDirty(!state.synthetic);
+  // Item 44/1: the build blocks the event loop, so the phase split is logged on
+  // demand (DATUM_TIMING=1) instead of being guessed at.
+  const lap = (name: string, from: number) => {
+    if (process.env.DATUM_TIMING) console.error(`  publish ${name} ${Date.now() - from}ms`);
+  };
   try {
+    const tSnapshot = Date.now();
     const built = snapshot(Date.now());
+    lap("snapshot", tSnapshot);
     const shown: string[] = [];
     for (const event of [...built.events, ...built.depth]) {
       for (const source of event.sources) {
@@ -1379,8 +1386,12 @@ function publish(): void {
         if (canonical) shown.push(canonical);
       }
     }
+    const tShown = Date.now();
     markShown(freshStore(), shown, Date.now());
+    lap("markShown", tShown);
+    const tPublish = Date.now();
     publishDesk(deskKey(), built);
+    lap("publishDesk", tPublish);
     publishedVersion = deskKeyState().version;
     const coldMs = Date.now() - started;
     if (coldMs > COLD_SLOW_MS) console.error(`datum snapshot build ${coldMs}ms`);
