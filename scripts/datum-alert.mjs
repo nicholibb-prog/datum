@@ -17,18 +17,29 @@ import { fileURLToPath } from "node:url";
 /** Three consecutive bad checks (about three minutes) before a line. */
 export const STRIKES = 3;
 export const FEED_FAIL_LIMIT = 5;
+/**
+ * A desk that answers HTTP but stops publishing is the quietest failure of all:
+ * the process is healthy, the supervisor sees 200, and every page shows the
+ * same old rows. Ten minutes is ~20 poll cycles; anything longer is not a slow
+ * build (the chunked build publishes in about two seconds).
+ */
+export const DESK_STALE_MS = 10 * 60_000;
 
 /**
  * Pure decision function so the alerting can be tested without HTTP.
- * `prev` is the persisted state: { feedStrikes, feedAlert, laneStrikes, laneAlert }.
+ * `prev` is the persisted state: { feedStrikes, feedAlert, laneStrikes, laneAlert,
+ * deskStrikes, deskAlert }.
  */
 export function evaluate(now, prev = {}) {
   const feedStrikes = now.feedsFailed > FEED_FAIL_LIMIT ? (prev.feedStrikes ?? 0) + 1 : 0;
   const laneBad = Boolean(now.triageError) && (now.triageClassified ?? 0) === 0;
   const laneStrikes = laneBad ? (prev.laneStrikes ?? 0) + 1 : 0;
+  const deskBad = now.deskWarm === false || (now.deskAgeMs ?? 0) > DESK_STALE_MS;
+  const deskStrikes = deskBad ? (prev.deskStrikes ?? 0) + 1 : 0;
   const alerts = [];
   let feedAlert = prev.feedAlert ?? false;
   let laneAlert = prev.laneAlert ?? false;
+  let deskAlert = prev.deskAlert ?? false;
 
   if (!feedAlert && feedStrikes >= STRIKES) {
     feedAlert = true;
@@ -46,7 +57,16 @@ export function evaluate(now, prev = {}) {
     alerts.push(`OK triage: lane classifying again (model ${now.triageModel ?? "unknown"})`);
   }
 
-  return { state: { feedStrikes, feedAlert, laneStrikes, laneAlert }, alerts };
+  if (!deskAlert && deskStrikes >= STRIKES) {
+    deskAlert = true;
+    const minutes = Math.round((now.deskAgeMs ?? 0) / 60_000);
+    alerts.push(`ALERT desk: no new snapshot for ${minutes} min${now.deskPhase ? ` (phase ${now.deskPhase})` : ""}`);
+  } else if (deskAlert && deskStrikes === 0) {
+    deskAlert = false;
+    alerts.push("OK desk: publishing again");
+  }
+
+  return { state: { feedStrikes, feedAlert, laneStrikes, laneAlert, deskStrikes, deskAlert }, alerts };
 }
 
 async function readJson(url) {
@@ -73,6 +93,9 @@ async function main() {
       triageError: triage.error ?? null,
       triageClassified: triage.classified ?? 0,
       triageModel: triage.model ?? null,
+      deskWarm: health.warm === true,
+      deskAgeMs: typeof health.ageMs === "number" ? health.ageMs : null,
+      deskPhase: health.phase ?? null,
     },
     prev,
   );

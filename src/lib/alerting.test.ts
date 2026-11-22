@@ -1,8 +1,19 @@
 import { describe, expect, it } from "vitest";
 
-import { evaluate, FEED_FAIL_LIMIT, STRIKES } from "../../scripts/datum-alert.mjs";
+import { DESK_STALE_MS, evaluate, FEED_FAIL_LIMIT, STRIKES } from "../../scripts/datum-alert.mjs";
 
-const healthy = { feedsOk: 127, feedsFailed: 0, feedIds: [], triageError: null, triageClassified: 40, triageModel: "okkin-lite:latest" };
+const healthy = {
+  feedsOk: 127,
+  feedsFailed: 0,
+  feedIds: [],
+  triageError: null,
+  triageClassified: 40,
+  triageModel: "okkin-lite:latest",
+  deskWarm: true,
+  deskAgeMs: 30_000,
+  deskPhase: "settled",
+};
+const deskStale = { ...healthy, deskAgeMs: DESK_STALE_MS + 60_000, deskPhase: "fetching" };
 const feedBad = { ...healthy, feedsOk: 120, feedsFailed: 7, feedIds: ["a", "b", "c"] };
 const laneBad = { ...healthy, triageError: "unparsable lane reply", triageClassified: 0 };
 
@@ -41,6 +52,27 @@ describe("failure alerting (transition only)", () => {
     expect(lines).toHaveLength(2);
   });
 
+  it("alerts when the desk stops publishing, and says OK when it recovers", () => {
+    const { lines } = run([deskStale, deskStale, deskStale, deskStale, healthy]);
+    expect(lines[0]).toContain("ALERT desk: no new snapshot for");
+    expect(lines[0]).toContain("phase fetching");
+    expect(lines[1]).toContain("OK desk");
+    expect(lines).toHaveLength(2);
+  });
+
+  it("stays quiet through a cold start that has not warmed yet", () => {
+    const booting = { ...healthy, deskWarm: false, deskAgeMs: null };
+    const { lines } = run([booting, booting, healthy]);
+    expect(lines).toEqual([]);
+  });
+
+  it("alerts on a process that never warms", () => {
+    const never = { ...healthy, deskWarm: false, deskAgeMs: null };
+    const { lines } = run([never, never, never]);
+    expect(lines).toHaveLength(1);
+    expect(lines[0]).toContain("ALERT desk");
+  });
+
   it("alerts on feeds and lane independently", () => {
     const both = { ...feedBad, triageError: "timeout", triageClassified: 0 };
     const { lines } = run([both, both, both]);
@@ -62,7 +94,7 @@ describe("alert CLI runs when invoked by the supervisor (item 190)", () => {
     const server = createServer((req, res) => {
       res.setHeader("content-type", "application/json");
       if (req.url === "/api/health") {
-        res.end(body({ feedsOk: 127, feedsFailed: [] }));
+        res.end(body({ warm: true, ageMs: 30_000, phase: "settled", feedsOk: 127, feedsFailed: [] }));
       } else if (req.url === "/api/triage/status") {
         res.end(body({ error: null, classified: 12, model: "okkin-lite:latest" }));
       } else {
