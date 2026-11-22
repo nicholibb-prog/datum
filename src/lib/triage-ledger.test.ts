@@ -4,7 +4,7 @@
  * retries at most N times with exponential backoff, then stays in the data
  * untriaged. Nothing here deletes a row.
  */
-import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { appendFileSync, existsSync, mkdtempSync, readFileSync, rmSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -101,6 +101,33 @@ describe("triage ledger (t2468)", () => {
     expect(readFileSync(path, "utf8").trim().split("\n").length).toBe(3);
   });
 
+  it("compacts through a temp file and rename, leaving no torn file (item 6)", async () => {
+    const path = join(dir, "ledger.jsonl");
+    const ledger = new TriageLedger(path, 5);
+    ledger.markDone("a", 1000);
+    ledger.markFailed("b", 1000);
+    // Append-only writes already left the file current; `touch` stands for a
+    // bound trim, which is the other reason a full rewrite runs.
+    ledger.touch();
+    await ledger.compactAsync();
+    expect(ledger.flushed).toBe(true);
+    expect(existsSync(`${path}.tmp`)).toBe(false);
+    expect(readFileSync(path, "utf8").trim().split("\n").length).toBe(3);
+    const again = new TriageLedger(path, 5);
+    expect(again.isDone("a")).toBe(true);
+    expect(again.get("b")?.tries).toBe(1);
+  });
+
+  it("skips the rewrite when the file already matches memory (item 165)", async () => {
+    const path = join(dir, "ledger.jsonl");
+    const ledger = new TriageLedger(path, 5);
+    ledger.markDone("a", 1);
+    const before = statSync(path).ino;
+    await ledger.compactAsync();
+    expect(statSync(path).ino).toBe(before);
+    expect(existsSync(`${path}.tmp`)).toBe(false);
+  });
+
   it("starts empty when the reset header differs", () => {
     const path = join(dir, "ledger.jsonl");
     new TriageLedger(path, 1).markDone("a", 1);
@@ -112,8 +139,7 @@ describe("triage ledger (t2468)", () => {
     const path = join(dir, "ledger.jsonl");
     const ledger = new TriageLedger(path, 7);
     ledger.markDone("a", 1);
-    const fs = require("node:fs") as typeof import("node:fs");
-    fs.appendFileSync(path, '{"id":"b","s":"do');
+    appendFileSync(path, '{"id":"b","s":"do');
     const again = new TriageLedger(path, 7);
     expect(again.isDone("a")).toBe(true);
     expect(again.get("b")).toBeUndefined();

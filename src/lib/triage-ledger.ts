@@ -19,8 +19,8 @@
  * reset line (a new ledger reset) starts the file empty. Writes are batched and
  * fsync-free (atomic append of one line), good enough to keep a triage answer.
  */
-import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
-import { writeFile } from "node:fs/promises";
+import { appendFileSync, existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { open, rename } from "node:fs/promises";
 import { dirname } from "node:path";
 
 export type TriageState = "done" | "trying" | "exhausted" | "reoffer";
@@ -129,17 +129,30 @@ export class TriageLedger {
   /** Replaces the file with a fresh header (reset or unreadable file). */
   rewrite(): void {
     this.entries.clear();
-    if (!this.path) return;
+    this.dirty = false;
+    if (!this.path) {
+      this.dirty = true;
+      return;
+    }
     try {
       mkdirSync(dirname(this.path), { recursive: true });
       this.writeAll();
     } catch {
       // The ledger stays in memory; triage still works, it just won't persist.
+      this.dirty = true;
     }
   }
 
+  /**
+   * Marks memory as ahead of the file for changes that do not append a line
+   * (the age/entry bound trims `entries` directly). Item 165 uses this to skip
+   * rewriting an unchanged ledger.
+   */
+  touch(): void {
+    this.dirty = true;
+  }
+
   private append(rec: { id: string; s: TriageState; at: number; n: number; nextAt: number }): void {
-    this.dirty = false;
     if (!this.path) {
       this.dirty = true;
       return;
@@ -147,6 +160,8 @@ export class TriageLedger {
     try {
       appendFileSync(this.path, JSON.stringify(rec) + "\n");
     } catch {
+      // Keep `dirty` set: a later successful append must not hide the gap that
+      // a failed one left in the file.
       this.dirty = true;
     }
   }
@@ -290,12 +305,26 @@ export class TriageLedger {
    */
   async compactAsync(): Promise<void> {
     if (!this.path) return;
+    // Item 165: callers fire this whenever a pass ends; skip when no append
+    // landed since the last successful write (258 KB rewrite otherwise).
+    if (!this.dirty) return;
     try {
       const lines = [this.header()];
       for (const [id, entry] of this.entries) {
         lines.push(JSON.stringify({ id, s: entry.state, at: entry.at, n: entry.tries, nextAt: entry.nextAt }));
       }
-      await writeFile(this.path, lines.join("\n") + "\n");
+      // Item 6: a partial rewrite loses answers, so write a sibling temp file,
+      // fsync it, then rename over the ledger (rename is atomic on one fs).
+      const body = lines.join("\n") + "\n";
+      const tmp = `${this.path}.tmp`;
+      const handle = await open(tmp, "w");
+      try {
+        await handle.writeFile(body, "utf8");
+        await handle.sync();
+      } finally {
+        await handle.close();
+      }
+      await rename(tmp, this.path);
       this.dirty = false;
     } catch {
       this.dirty = true;
@@ -304,11 +333,14 @@ export class TriageLedger {
 
   /** Unconditional rewrite (reset or compaction). */
   private writeAll(): void {
+    if (!this.path) return;
     const lines = [this.header()];
     for (const [id, entry] of this.entries) {
       lines.push(JSON.stringify({ id, s: entry.state, at: entry.at, n: entry.tries, nextAt: entry.nextAt }));
     }
-    writeFileSync(this.path!, lines.join("\n") + "\n");
+    const tmp = `${this.path}.tmp`;
+    writeFileSync(tmp, lines.join("\n") + "\n");
+    renameSync(tmp, this.path);
   }
 
   get flushed(): boolean {

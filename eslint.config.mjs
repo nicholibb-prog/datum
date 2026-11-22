@@ -12,6 +12,12 @@ const eslintConfig = defineConfig([
     "out/**",
     "build/**",
     "next-env.d.ts",
+    // Item 200: local backups, archived task scratch and review dumps are not
+    // source. Linting them reported 6 errors and 26 warnings that no one fixes
+    // and that hid the real count.
+    "_bak*/**",
+    ".scratch/**",
+    "out-*/**",
   ]),
 ]);
 

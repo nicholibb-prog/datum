@@ -105,8 +105,14 @@ async function keptRun(route: string, path: string): Promise<Row> {
 }
 
 function sustained(route: string, path: string): Promise<Row> {
+  type AutocannonResult = {
+    errors?: number;
+    non2xx?: number;
+    requests: { total: number };
+    latency: { p50: number; p95?: number; p97_5?: number; p99: number; max: number };
+  };
   return new Promise((resolve, reject) => {
-    autocannon({ url: `${base}${path}`, connections: sockets, duration, pipelining: 1, timeout: 20 }, (error: Error | null, result: any) => {
+    autocannon({ url: `${base}${path}`, connections: sockets, duration, pipelining: 1, timeout: 20 }, (error: Error | null, result: AutocannonResult) => {
       if (error) {
         reject(error);
         return;
@@ -119,7 +125,7 @@ function sustained(route: string, path: string): Promise<Row> {
         ok: result.requests.total - errors,
         errors,
         p50: result.latency.p50,
-        p95: result.latency.p97_5 ?? result.latency.p95,
+        p95: result.latency.p97_5 ?? result.latency.p95 ?? 0,
         p99: result.latency.p99,
         max: result.latency.max,
       });

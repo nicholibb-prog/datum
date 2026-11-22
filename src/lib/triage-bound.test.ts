@@ -79,6 +79,9 @@ describe("t2548 ledger bound", () => {
     expect(book.isDone("gone")).toBe(true);
     const trimmed = trimEntries(book.entries, { maxDays: 30, maxEntries: 20_000 }, NOW);
     expect(trimmed.removedByAge).toBe(1);
+    // The bound edits the map without appending; the lane marks it (touch) so
+    // compact rewrites the file.
+    book.touch();
     // The bound forgets only the aged row: k1..k3 stay done, "gone" is new again.
     for (const id of kept) expect(book.holdOff(id, NOW)).toBe(true);
     expect(book.holdOff("gone", NOW)).toBe(false);

@@ -116,7 +116,12 @@ export async function runTriageLane(rows: LaneRow[], options: LaneOptions): Prom
   // the ledger load replays append lines, so a dropped row would come back on
   // the next boot otherwise. A kept row stays done and is never re-asked.
   const trimmed = trimEntries(ledger.entries, { maxDays: ledgerMaxDays(env), maxEntries: ledgerMaxEntries(env) }, now);
-  if (trimmed.removedByAge + trimmed.removedByCap > 0) await ledger.compactAsync();
+  if (trimmed.removedByAge + trimmed.removedByCap > 0) {
+    // Trimming edits the map without an append, so mark the file behind before
+    // compacting (item 165: compact skips when nothing changed).
+    ledger.touch();
+    await ledger.compactAsync();
+  }
   result.deepseek.spentTodayUsd = budget.snapshot(now).spentUsd;
   // The spend guard covers the whole day, from the first pass of it.
   const opened = budget.snapshot(now);
@@ -194,6 +199,10 @@ async function deepseekLane(
         ledger.markDone(row.id, now);
         result.deepseekAnswered += 1;
       } else {
+        // Item 6b: an unanswered row used to stay "trying" forever with no
+        // attempt recorded, so the retry cap never bit and the row came back
+        // every pass. Count the attempt like any other empty reply.
+        ledger.markFailed(row.id, now);
         result.waiting += 1;
       }
     }
