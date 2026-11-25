@@ -478,8 +478,10 @@ function recordFreshRows(items: RawItem[], now: number): void {
     if (!known) cold.add(item.url);
     if (!aliasKnown) cold.add(canonical);
     if (cold.size > 5_000) cold.clear();
-    recordPublished(store, item.url, published, now);
-    if (!aliasKnown) recordPublished(store, canonical, published, now);
+    // geo-p95: this fetch IS our poll of the feed that publishes the row, so a
+    // new id here arrived on our cadence: its wait is desk latency (see lag-math).
+    recordPublished(store, item.url, published, now, false, true);
+    if (!aliasKnown) recordPublished(store, canonical, published, now, false, true);
     // t2468 (iter 1): a stamp that moved means the feed re-renders one time on
     // several rows; the row itself was seen earlier than its latest stamp.
     if (published != null) {

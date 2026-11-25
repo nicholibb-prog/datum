@@ -85,6 +85,26 @@ describe("lag report", () => {
     expect(report.goalMet).toBe(true);
   });
 
+  it("counts a row our own poll brought in however long it waited (geo-p95)", () => {
+    // The 30 min backlog cut exists for first-poll history from an outside
+    // trigger. A row that arrived on our poll of its own feed waited on our
+    // cadence and our pass: that is the latency the p95 has to answer for, so
+    // it is counted even when the wait passes BACKLOG_MS.
+    const own = item("own", 45);
+    own.ownPoll = true;
+    const outside = item("outside", 45);
+    outside.ownPoll = false;
+    const report = freshnessReport([item("quick", 2), own, outside], now);
+    expect(report.last24h.n).toBe(2);
+    expect(report.last24h.ownPoll).toBe(1);
+    expect(report.last24h.backlog).toBe(1);
+    expect(report.last24h.p95Ms).toBe(45 * MIN);
+    // Without the flag the same row is first-poll history, not lag.
+    const withoutFlag = freshnessReport([item("quick", 2), outside], now);
+    expect(withoutFlag.last24h.n).toBe(1);
+    expect(withoutFlag.last24h.ownPoll).toBe(0);
+  });
+
   it("meets the 20 minute goal when p95 is under it (t2456u)", () => {
     const report = freshnessReport([item("a", 1), item("b", 2), item("c", 3)], now);
     expect(report.last30m.p95Ms).toBe(3 * MIN);

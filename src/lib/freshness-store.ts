@@ -109,10 +109,15 @@ export function recordPublished(
   publishedAt: number | null,
   fetchedAt: number,
   synthetic = false,
+  /** geo-p95: our own poll of the feeding feed added the id on this fetch. */
+  ownPoll = false,
 ): void {
   const prev = store.items.get(id);
   if (prev) {
     if (prev.publishedAt == null && publishedAt != null) store.items.set(id, { ...prev, publishedAt });
+    // geo-p95: the alias entry is written first; the row's own key follows in
+    // the same poll, so a first fetch that is our poll marks it as ours.
+    if (!prev.ownPoll && ownPoll) store.items.set(id, { ...prev, ownPoll: true });
     return;
   }
   // geo-p95: the limit must drop the oldest FETCH, not the oldest insert. The
@@ -120,7 +125,7 @@ export function recordPublished(
   // row that already left the 24 h window; evicting by insert order froze the
   // printable set (88 rows, 56 min stale) and the p95 read ~29 min behind.
   if (store.items.size >= MAX_SAMPLES) evictOldestFetched(store, fetchedAt);
-  store.items.set(id, { id, publishedAt, fetchedAt, shownAt: fetchedAt, synthetic, shown: false });
+  store.items.set(id, { id, publishedAt, fetchedAt, shownAt: fetchedAt, synthetic, shown: false, ownPoll });
 }
 
 /** geo-p95: fetched-to-shown beyond this is first-poll history, not lag. */

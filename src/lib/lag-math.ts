@@ -10,6 +10,12 @@ export interface LagWindows {
   noPublish: number;
   /** Rows whose publish time is older than BACKLOG_MS: first-poll history, not news. */
   backlog: number;
+  /**
+   * geo-p95: rows this desk fetched on its own poll of the publishing feed.
+   * A poll-sourced row's wait is desk latency, so it is counted with no backlog
+   * cut; `backlog` above then holds only rows from an outside trigger.
+   */
+  ownPoll?: number;
 }
 
 export interface FreshnessItem {
@@ -20,6 +26,14 @@ export interface FreshnessItem {
   synthetic: boolean;
   /** Set once the item reached a published snapshot (see freshness-store). */
   shown?: boolean;
+  /**
+   * geo-p95: the row arrived on a poll of the feed that publishes it (our
+   * fetch, not a publish trigger), so waiting on the poll cadence and the pass
+   * is OUR latency and is counted however long it is. `ownWaitMs` keeps the
+   * desk's own report free to cap an unreasonable value.
+   */
+  ownPoll?: boolean;
+  ownWaitMs?: number;
 }
 export interface FreshnessReport {
   generatedAt: number;
@@ -100,6 +114,7 @@ function windowOf(items: FreshnessItem[], now: number, windowMs: number): LagWin
   const fetched: number[] = [];
   let noPublish = 0;
   let backlog = 0;
+  let ownPoll = 0;
 
   for (const item of inWindow) {
     if (item.publishedAt == null) {
@@ -111,11 +126,14 @@ function windowOf(items: FreshnessItem[], now: number, windowMs: number): LagWin
     // the map to answer for; measure from when we could first have seen it.
     const skewed = item.fetchedAt != null && item.publishedAt - item.fetchedAt > CLOCK_SKEW_MS;
     const lagMs = skewed ? Math.max(0, item.shownAt - item.fetchedAt!) : shownLag;
+    // geo-p95: a row this desk's own poll of the feed brought in waited on our
+    // poll cadence and our pass; that is the latency the p95 has to answer for.
+    if (item.ownPoll === true) ownPoll += 1;
     // A backlog row is an item the source published long before this process
     // first saw it (a feed's whole history on first poll, or a late new feed).
     // It is not evidence of how fast a NEW report reaches the map, so it is
     // counted on its own (like no-publish rows) instead of skewing the median.
-    if (lagMs > BACKLOG_MS) {
+    if (lagMs > BACKLOG_MS && item.ownPoll !== true) {
       backlog += 1;
       continue;
     }
@@ -133,6 +151,7 @@ function windowOf(items: FreshnessItem[], now: number, windowMs: number): LagWin
     fetchedMedianMs: percentile(fetched, 0.5),
     noPublish,
     backlog,
+    ownPoll,
   };
 }
 
