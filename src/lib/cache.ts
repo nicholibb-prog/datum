@@ -132,6 +132,70 @@ const OKKIN_TRIED_MAX = 20_000;
  */
 const SIDE_TABLE_MAX = 25_000;
 
+/**
+ * B8/156: the per-url tables are pruned to ids the desk still holds. The cap
+ * above only bites at 25k, far above the ~4-5k live rows, so a process that
+ * runs for a day kept every row it had ever seen (annotations, summaries,
+ * calls, queue, and the feed-stamp memo). Rows still in `keep` are never
+ * touched: the ledger keeps ids, not the Triage, so a pruned annotation is an
+ * answer lost, not a row re-asked.
+ */
+export function pruneRecord<V>(record: Record<string, V>, keep: Set<string> | Map<string, unknown>): number {
+  let removed = 0;
+  for (const key of Object.keys(record)) {
+    if (keep.has(key)) continue;
+    delete record[key];
+    removed += 1;
+  }
+  return removed;
+}
+
+/** B8/158: same for a Set of ids (gdeltSeen). */
+export function pruneSet(set: Set<string>, keep: Set<string> | Map<string, unknown>): number {
+  let removed = 0;
+  for (const key of [...set]) {
+    if (keep.has(key)) continue;
+    set.delete(key);
+    removed += 1;
+  }
+  return removed;
+}
+
+/**
+ * B8/57/156/157/161: the same rows were held several times (deskOf, the rail
+ * and depth lists, and the per-url side tables). Runs after each pass, when
+ * the desk for that pass is known: an entry keyed by an id the desk no longer
+ * holds is history the ledger already banked. A row still on the desk is never
+ * touched (it may be waiting for its answer).
+ */
+export function pruneSideTables(state: Bag = bag()): number {
+  const keepIds = new Set<string>();
+  for (const event of state.deskOf) {
+    keepIds.add(event.id);
+    keepIds.add(event.url);
+    for (const source of event.sources) keepIds.add(source.url);
+  }
+  let removed = pruneRecord(state.okkinAnnotations, keepIds);
+  removed += pruneRecord(state.okkinSummaries, keepIds);
+  removed += pruneRecord(state.okkinCalls, keepIds);
+  removed += pruneRecord(state.okkinQueue, keepIds);
+  for (const id of [...state.okkinTried]) if (!keepIds.has(id)) state.okkinTried.delete(id);
+  // B8/10: gdeltSeen remembers which daily export files were ingested; keep
+  // yesterday's and today's (a mention can name either), never the archive.
+  if (state.gdeltSeen.size > 4) pruneSet(state.gdeltSeen, new Set([...state.gdeltSeen].slice(-2)));
+  // B8/161: the alias map (canonical url -> raw url) kept one entry per raw
+  // url ever seen; keep the ones a row on the desk uses.
+  const aliases = freshStore().aliases;
+  if (aliases) {
+    for (const [canon, raw] of [...aliases]) {
+      if (keepIds.has(canon) || keepIds.has(raw)) continue;
+      aliases.delete(canon);
+      removed += 1;
+    }
+  }
+  return removed;
+}
+
 /** Evicts the oldest inserted keys until the table is at `max` entries. */
 export function boundMap<K, V>(map: Map<K, V>, max = SIDE_TABLE_MAX): void {
   let excess = map.size - max;
@@ -1220,6 +1284,10 @@ function cheapPass(state: Bag, items: { id: string; title: string; outlet: strin
       state.okkinDrain = false;
       state.okkinIdle = true;
       console.error(passLine(run));
+      // B8: the pass just published a desk; anything keyed by a row it no
+      // longer holds is history (see pruneSideTables).
+      const pruned = pruneSideTables(state);
+      if (pruned > 0) console.error(`datum side tables pruned ${pruned} entries; desk rows kept ${state.deskOf.length}`);
       // t2548: free sources are added, so coverage is reported, not capped.
       journal("pass", {
         feeds: FEEDS.length,
