@@ -99,6 +99,34 @@ describe("events wire payload (items 65/66)", () => {
   });
 });
 
+describe("summaries off the wire (B5/83)", () => {
+  it("drops the summaries map but keeps each event's own summary", () => {
+    const snap = snapshot();
+    snap.summaries = { "row-1": "one line" };
+    const payload = wirePayload(snap);
+    expect("summaries" in payload).toBe(false);
+    // The server snapshot keeps it (the events carry their own copy too).
+    expect(snap.summaries).toEqual({ "row-1": "one line" });
+  });
+});
+
+describe("request id header (B5/80)", () => {
+  it("stamps an id on every response and echoes the caller's", async () => {
+    const plain = await jsonResponse(new Request("http://127.0.0.1/api/events"), { hello: 1 });
+    expect(plain.headers.get("x-request-id")).toMatch(/^[0-9a-f-]{36}$/);
+    const echoed = await jsonResponse(
+      new Request("http://127.0.0.1/api/events", { headers: { "x-request-id": "abc123" } }),
+      { hello: 1 },
+    );
+    expect(echoed.headers.get("x-request-id")).toBe("abc123");
+    const zipped = await jsonResponse(
+      new Request("http://127.0.0.1/api/events", { headers: { "accept-encoding": "gzip" } }),
+      { hello: 1 },
+    );
+    expect(zipped.headers.get("x-request-id")).toMatch(/^[0-9a-f-]{36}$/);
+  });
+});
+
 describe("ETag / 304 on the poll route (item 69)", () => {
   it("returns the revision as a strong ETag", async () => {
     const response = await jsonResponse(new Request("http://127.0.0.1/api/events"), { hello: "world" }, "rev-9");

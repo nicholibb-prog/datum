@@ -1378,7 +1378,10 @@ function emptySnapshot(now: number): Snapshot {
   };
 }
 
-/** t2469: epoch ms of the last desk change (see deskKey). */
+/** B5/71: the published drop ledger, without rebuilding the desk. */
+export function ledgerNow(): DropLedger {
+  return bag().ledger;
+}/** t2469: epoch ms of the last desk change (see deskKey). */
 let changedAt = 0;
 
 /** Key the walker uses to spot a quiet cycle. */

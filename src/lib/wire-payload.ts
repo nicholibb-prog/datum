@@ -1,9 +1,12 @@
+import { randomUUID } from "node:crypto";
 import { promisify } from "node:util";
 import { gzip } from "node:zlib";
 
 import type { Snapshot } from "@/lib/types";
 
 const gzipAsync = promisify(gzip);
+/** B5/80: a response header the desk log and its callers can follow. */
+export const REQUEST_ID_HEADER = "x-request-id";
 
 /**
  * Items 65/66: the `/api/events` body was 5-7 MB, 53% of it `deskOf` (every
@@ -26,6 +29,10 @@ export function wirePayload(snap: Snapshot): Partial<Snapshot> {
     ledger: { ...snap.ledger, records: [] },
   };
   delete payload.deskOf;
+  // B5/83: `summaries` is keyed by event id and no component reads it (each
+  // event carries its own). It is one string per row on every poll; drop it
+  // from the wire, keep it on the server snapshot.
+  delete payload.summaries;
   return payload;
 }
 
@@ -54,11 +61,14 @@ export async function jsonResponse(request: Request, value: unknown, etag?: stri
   if (tag && matchesEtag(request.headers.get("if-none-match"), tag)) {
     return new Response(null, { status: 304, headers: { etag: tag, "cache-control": "no-store" } });
   }
+  // B5/80: one id per response, echoed from the caller when it sent one, so a
+  // log line and the response it describes can be tied together.
+  const requestId = (request.headers.get(REQUEST_ID_HEADER) ?? "").trim().slice(0, 64) || randomUUID();
   const json = JSON.stringify(value);
   const acceptsGzip = /\bgzip\b/i.test(request.headers.get("accept-encoding") ?? "");
   if (!acceptsGzip) {
     return new Response(json, {
-      headers: { "cache-control": "no-store", "content-type": "application/json", ...(tag ? { etag: tag } : {}) },
+      headers: { "cache-control": "no-store", "content-type": "application/json", [REQUEST_ID_HEADER]: requestId, ...(tag ? { etag: tag } : {}) },
     });
   }
   const zipped = await gzipAsync(Buffer.from(json, "utf8"));
@@ -68,6 +78,7 @@ export async function jsonResponse(request: Request, value: unknown, etag?: stri
       "content-type": "application/json",
       "content-encoding": "gzip",
       vary: "accept-encoding",
+      [REQUEST_ID_HEADER]: requestId,
       ...(tag ? { etag: tag } : {}),
     },
   });
