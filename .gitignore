@@ -52,7 +52,9 @@ tmp/
 
 # task scratch, backups and archives (item 197)
 out-*/
+out-deep-review/
 _bak*/
+_bak-*/
 .scratch/
 *.tgz
 *.log

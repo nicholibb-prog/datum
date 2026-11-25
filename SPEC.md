@@ -25,12 +25,25 @@ Build a personal geopolitical desk. One Next.js app. No database, no account sys
 
 Title rules and the official / two-domain / dataset gate are in `src/lib/must-see.ts`. The badge text is the rule gloss. A blog that is not on the allow-list cannot create a seal. GDELT `NumSources`, `AvgTone`, and `GoldsteinScale` are not inputs.
 
-## Refresh
+## Refresh (synchronous path)
+
+This section is the only thing on the browser-visible refresh path. It is synchronous by contract: a request goes out, a response or a named failure comes back, the item list is updated. Nothing here waits on a model, a queue, or another process.
 
 - Server memory only. The process polls due feeds about once a minute whether or not a browser is open. Client polls `GET /api/events` every 15 seconds with `cache: no-store`.
 - Upstream RSS about every 10 minutes, official feeds every 30 minutes, MOFA every 6 hours, USGS and GDELT every 15 minutes. One request at a time per host. Send `If-None-Match` when you have it. On 429 or 403, back off that host.
 - A failed feed keeps its last items and is named in the source list. Never invent a headline to fill a gap.
 - Cap after the window filter. The cap is volume, not importance, except that must-see cards are kept ahead of ordinary ones so the seal stays visible.
+- The poll path never calls a model and never blocks on the triage sidecar. If the sidecar is down, late, or slow, the feeds poll and the rail renders exactly as it would without it.
+
+## Triage sidecar (asynchronous, optional)
+
+Okkin and DeepSeek triage is a separate background process that consumes what the refresh path already stored. It must not move onto the refresh path.
+
+- Input is stored items only: title, link, time. The sidecar writes its own outputs (lane state, verdicts, ledger rows) beside the app, never into the feed poll loop.
+- The refresh path does not wait for a triage result. An item appears in the rail as soon as its feed said so; triage may annotate it later or never.
+- A sidecar failure is recorded and retried on its own schedule (see `ops/` and the per-source budget). It is reported as a triage failure, not as a feed failure, and it never marks the desk stale.
+- Turning the sidecar off leaves the desk fully working. Its outputs are an overlay, not a source of items.
+
 
 ## Security
 
