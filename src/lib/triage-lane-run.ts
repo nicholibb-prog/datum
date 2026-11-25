@@ -42,6 +42,9 @@ export interface LaneResult {
   deepseekAnswered: number;
   /** Rows that must wait (Okkin down, RAM high, budget spent, call errors). */
   waiting: number;
+  /** B7/147: Okkin batches that answered nothing and the rows they held. */
+  failedBatches?: number;
+  failedRows?: number;
   decisions: Map<string, LaneDecision>;
   answers: Map<string, Triage>;
   okkin: { ran: boolean; model: string | null; error: string | null; calls: number };
@@ -148,6 +151,8 @@ export async function runTriageLane(rows: LaneRow[], options: LaneOptions): Prom
   }
   const run = await runLaneBatches(fresh, { env, doFetch, sleep: options.sleep, model, now: () => Date.now() });
   result.okkin = { ran: true, model, error: run.error, calls: run.calls };
+  result.failedBatches = run.failedBatches;
+  result.failedRows = run.failed.length;
   result.sortedLocally = run.decisions.size;
   result.waiting += run.failed.length;
   const toDeepseek: LaneRow[] = [];

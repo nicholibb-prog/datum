@@ -156,6 +156,8 @@ export interface LaneRun {
   decisions: Map<string, LaneDecision>;
   /** Ids in batches that failed: they wait for the next pass (never dropped). */
   failed: string[];
+  /** Batches that answered nothing (each one held the rows behind it too). */
+  failedBatches: number;
   calls: number;
   tookMs: number;
 }
@@ -178,9 +180,10 @@ export async function runLaneBatches(
   const started = now();
   const decisions = new Map<string, LaneDecision>();
   const failed: string[] = [];
+  let failedBatches = 0;
   let calls = 0;
   if (!options.model) {
-    return { ok: false, model: null, error: "Okkin is down (no model answered at 127.0.0.1:11434)", ran: 0, decisions, failed: rows.map((row) => row.id), calls, tookMs: 1 };
+    return { ok: false, model: null, error: "Okkin is down (no model answered at 127.0.0.1:11434)", ran: 0, decisions, failed: rows.map((row) => row.id), failedBatches, calls, tookMs: 1 };
   }
   for (let offset = 0; offset < rows.length; offset += size) {
     if (options.deadlineMs !== undefined && now() >= options.deadlineMs) {
@@ -193,9 +196,10 @@ export async function runLaneBatches(
     const result = await laneBatch(batch, options.model, env, doFetch);
     if (!result.ok) {
       failed.push(...rows.slice(offset).map((row) => row.id));
-      return { ok: false, model: options.model, error: result.error, ran: decisions.size, decisions, failed, calls, tookMs: Math.max(1, now() - started) };
+      failedBatches += 1;
+      return { ok: false, model: options.model, error: result.error, ran: decisions.size, decisions, failed, failedBatches, calls, tookMs: Math.max(1, now() - started) };
     }
     for (const [id, decision] of result.decisions) decisions.set(id, decision);
   }
-  return { ok: failed.length === 0, model: options.model, error: null, ran: decisions.size, decisions, failed, calls, tookMs: Math.max(1, now() - started) };
+  return { ok: failed.length === 0, model: options.model, error: null, ran: decisions.size, decisions, failed, failedBatches, calls, tookMs: Math.max(1, now() - started) };
 }

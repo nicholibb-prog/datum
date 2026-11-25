@@ -18,7 +18,7 @@ import { journal } from "@/lib/journal";
 import { redactError, redactText } from "@/lib/redact";
 import { passDue } from "@/lib/triage-schedule";
 import { passIntervalMs } from "@/lib/triage-lane-config";
-import { ensembleTriageOn, passLine, runCheapPass } from "@/lib/triage-pass";
+import { ensembleTriageOn, itemsPerMinute, passLine, runCheapPass } from "@/lib/triage-pass";
 import { canonicalUrl } from "@/lib/url";
 import type { Classification } from "@/lib/types";
 import { parseFeedDocument } from "@/lib/parse-feed";
@@ -1213,7 +1213,7 @@ function cheapPass(state: Bag, items: { id: string; title: string; outlet: strin
         error: redactText(run.okkin.error ?? run.deepseek.reason ?? "") || null,
         classified: run.sortedLocally,
         unclassified: run.waiting,
-        itemsPerMinute: run.sortedLocally,
+        itemsPerMinute: itemsPerMinute(run.sortedLocally, run.tookMs),
         tookMs: run.tookMs,
         updatedAt: Date.now(),
       };
