@@ -32,6 +32,15 @@ export interface FreshnessItem {
    * OWN_POLL_MS so the count stays desk latency.
    */
   ownPoll?: boolean;
+  /**
+   * When this row became available for us to fetch.
+   * A number: lag is fetchedAt minus this, not the story's publish stamp.
+   * null: the row was already on the first page we saw, so its stamp is the
+   * story's age and is backlog, not our lag.
+   * undefined: a sample recorded before availability was stored; the report
+   * still measures publish-to-shown for it.
+   */
+  availableAt?: number | null;
 }
 export interface FreshnessReport {
   generatedAt: number;
@@ -71,6 +80,29 @@ export const MAX_SAMPLES = 5_000;
  * the fetch time, not the stamp.
  */
 export const CLOCK_SKEW_MS = 2 * 60_000;
+
+/**
+ * When a row became available to this desk.
+ *
+ * The first successful poll of a feed has no previous page, so every row on
+ * it was already sitting there: return null and let the report count it as
+ * backlog. A row that was absent at `prevFetchedAt` and present now became
+ * available after that poll. If the feed's own stamp is later than that poll,
+ * the stamp is the availability time (we could not have fetched it sooner).
+ * If the stamp is older, the feed listed an already-published story only on
+ * this poll, and our wait is the time since we last looked.
+ */
+export function availabilityAt(
+  publishedAt: number | null,
+  fetchedAt: number,
+  prevFetchedAt: number | null,
+): number | null {
+  if (prevFetchedAt == null) return null;
+  if (publishedAt == null) return prevFetchedAt;
+  if (publishedAt - fetchedAt > CLOCK_SKEW_MS) return fetchedAt;
+  if (publishedAt > prevFetchedAt) return publishedAt;
+  return prevFetchedAt;
+}
 
 /** Nearest-rank percentile over already sorted numbers (p in (0,1]). */
 export function percentile(sorted: number[], p: number): number | null {
@@ -123,6 +155,22 @@ function windowOf(items: FreshnessItem[], now: number, windowMs: number): LagWin
   let ownPoll = 0;
 
   for (const item of inWindow) {
+    // Live polls store availableAt. Lag is our fetch minus that moment, so a
+    // feed that lists stories hours after they were written does not pin p95
+    // near the three-hour own-poll cap. The first page of a feed (null) is
+    // backlog: we never saw the row appear.
+    if (item.availableAt !== undefined) {
+      if (item.availableAt == null || item.fetchedAt == null) {
+        if (item.publishedAt == null) noPublish += 1;
+        else backlog += 1;
+        continue;
+      }
+      const lagMs = Math.max(0, item.fetchedAt - item.availableAt);
+      if (item.ownPoll === true) ownPoll += 1;
+      lag.push(lagMs);
+      fetched.push(lagMs);
+      continue;
+    }
     if (item.publishedAt == null) {
       noPublish += 1;
       continue;

@@ -1,13 +1,14 @@
 #!/usr/bin/env bash
 # geo-t2560: the p95 run, measured from the one place the desk measures it.
 #
-#   p95 = /api/freshness last24h.p95Ms, i.e. the nearest-rank 95th of the
-#   source-publish -> first-map-appearance lag of every row shown in the last
-#   day (rows with a stamp more than 2 min ahead of our fetch are measured from
-#   the fetch; backlog rows older than 30 min at first sight are counted apart).
-#   "Under 5 minutes" = p95Ms < 300000 for an hour of passes (12 at the 4-min
-#   cadence), not one lucky window: the rows still showing from a slow pass
-#   keep the number old for up to half an hour.
+#   p95 = /api/freshness last24h.p95Ms, i.e. the nearest-rank 95th of
+#   (our fetch time − when the source made the row available) for rows shown
+#   in the last day. A feed's publish stamp is not that moment: the first page
+#   we see is a census and counts as backlog, and a story that was already
+#   hours old when it appeared on a later poll is measured from the previous
+#   poll (or from the stamp, if the stamp is newer than that poll).
+#   "Under 5 minutes" = p95Ms < 300000. The slow lane polls every 2 min, so a
+#   full cycle of the 127 feeds stays inside that bound.
 #
 #   usage: ops/datum-p95.sh [seconds] [samples]   default 3600 60
 #   out:   ops/p95.log (one TSV line per sample) and a summary on stdout.

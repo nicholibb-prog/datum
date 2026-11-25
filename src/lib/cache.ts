@@ -28,6 +28,7 @@ import { isSeedMode, seedRawItems } from "@/lib/seed-fixture";
 import type { DropLedger } from "@/lib/drop-log";
 import { markShown, recordPublished, freshStore, freshnessNow } from "@/lib/freshness-store";
 import { nextPollAt } from "@/lib/freshness";
+import { availabilityAt } from "@/lib/lag-math";
 import type { FeedHealth, GeoEvent, RawItem, Snapshot } from "@/lib/types";
 import { createHash } from "node:crypto";
 
@@ -452,6 +453,9 @@ function stateCycle(feedId: string): number {
  */
 function recordFresh(feed: Feed, items: RawItem[], now: number): void {
   if (bag().synthetic) return;
+  const slot = bag().slots.get(feed.id);
+  const prevAt = slot?.fetchedAt ?? null;
+  const seen = new Set((slot?.items ?? []).map((item) => item.url));
   const fresh = freshStore();
   // t2469: triage annotations are keyed by canonical URL, so learn every alias
   // here; the annotate pass used to run canonicalUrl over the whole desk on
@@ -461,10 +465,10 @@ function recordFresh(feed: Feed, items: RawItem[], now: number): void {
     const canonical = canonicalUrl(item.url);
     if (canonical && !aliases.has(canonical)) aliases.set(canonical, item.url);
   }
-  recordFreshRows(items, now);
+  recordFreshRows(items, now, prevAt, seen);
 }
 
-function recordFreshRows(items: RawItem[], now: number): void {
+function recordFreshRows(items: RawItem[], now: number, prevAt: number | null, seen: ReadonlySet<string>): void {
   const store = freshStore();
   for (const item of items) {
     const parsed = Date.parse(item.seenAt);
@@ -478,10 +482,16 @@ function recordFreshRows(items: RawItem[], now: number): void {
     if (!known) cold.add(item.url);
     if (!aliasKnown) cold.add(canonical);
     if (cold.size > 5_000) cold.clear();
+    // A url still on the previous page is not newly available, even if the
+    // sample was evicted and this poll inserts it again. A url that was
+    // absent became available after the previous poll (or is census, when
+    // this is the first page). The publish stamp is often hours older than
+    // that and is not our lag.
+    const available = seen.has(item.url) ? null : availabilityAt(published, now, prevAt);
     // geo-p95: this fetch IS our poll of the feed that publishes the row, so a
     // new id here arrived on our cadence: its wait is desk latency (see lag-math).
-    recordPublished(store, item.url, published, now, false, true);
-    if (!aliasKnown) recordPublished(store, canonical, published, now, false, true);
+    recordPublished(store, item.url, published, now, false, true, available);
+    if (!aliasKnown) recordPublished(store, canonical, published, now, false, true, available);
     // t2468 (iter 1): a stamp that moved means the feed re-renders one time on
     // several rows; the row itself was seen earlier than its latest stamp.
     if (published != null) {

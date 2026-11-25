@@ -4,9 +4,9 @@
  *   1. the poll cadence of a feed: wires and breaking sources every 60-120 s,
  *      everything else at 300 s or less, with jitter, a per-host gap and
  *      gradual (never windowed) spreading so no cycle drops a feed;
- *   2. the lag metric: publishedAt -> fetchedAt -> shownAt per item, median
- *      and p95 over 30 min and 24 h, rows without a publish time counted
- *      separately instead of being dropped.
+ *   2. the lag metric lives in lag-math.ts: fetchedAt minus when the row
+ *      became available, not the story's publish stamp. The first page of a
+ *      feed is backlog. Median and p95 are over 30 min and 24 h.
  */
 
 export const FAST_INTERVAL_MS = 60_000;

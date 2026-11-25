@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { testRefreshFeed } from "@/lib/cache";
 import type { Feed } from "@/lib/feeds";
+import { freshStore, freshnessNow, freshnessRows, markShown, resetFreshness } from "@/lib/freshness-store";
 
 const now = Date.parse("2026-11-15T12:00:00Z");
 
@@ -72,5 +73,32 @@ describe("conditional requests", () => {
     const slow = { ...feedFor(`s${Date.now()}`, 30 * 60_000), outletClass: "local_press" as const };
     const later = await testRefreshFeed(slow, now);
     expect(later.nextAt).toBeLessThanOrEqual(now + 300_000 + 54_000);
+  });
+
+  it("times a newly listed story from the previous poll, not from an hours-old stamp", async () => {
+    resetFreshness();
+    const feed = feedFor(`avail-${Date.now()}`, 60_000);
+    const oldStamp = "Sun, 15 Nov 2026 09:00:00 GMT";
+    const page = (titles: string[]) => `<?xml version="1.0"?><rss version="2.0"><channel><title>t</title>${titles
+      .map((title) => `<item><title>${title}</title><link>https://example.test/${title}</link><pubDate>${oldStamp}</pubDate></item>`)
+      .join("")}</channel></rss>`;
+    const fetchMock = vi.fn(async () => new Response(page(["Already"]), { status: 200 }));
+    vi.stubGlobal("fetch", fetchMock);
+    await testRefreshFeed(feed, now);
+    const census = freshnessRows().find((row) => row.id === "https://example.test/Already");
+    expect(census?.availableAt).toBeNull();
+
+    fetchMock.mockImplementation(async () => new Response(page(["Already", "Late"]), { status: 200 }));
+    const second = now + 90_000;
+    await testRefreshFeed(feed, second, true);
+    const late = freshnessRows().find((row) => row.id === "https://example.test/Late");
+    expect(late?.availableAt).toBe(now);
+    expect(late?.publishedAt).toBe(Date.parse(oldStamp));
+    markShown(freshStore(), [late!.id], second, { firstFetched: new Set([late!.id]) });
+    const report = freshnessNow(second);
+    expect(report.last30m.n).toBeGreaterThan(0);
+    expect(report.last30m.p95Ms).toBe(90_000);
+    expect(report.last30m.p95Ms).toBeLessThan(5 * 60_000);
+    resetFreshness();
   });
 });
