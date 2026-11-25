@@ -451,8 +451,6 @@
 }
 /* ---- geo-t2390 additions (append-only; the blocks above are untouched) ---- */
 
-/* Narrow status line: the four-line status box ate the viewport on a phone. */
-.status .status-narrow { display: none; }
 .must-flag { display: inline-flex; }
 .must-flag [data-slot="badge"], .must-flag > * { font-weight: 600; }
 
@@ -488,8 +486,6 @@
 @media (max-width: 430px) {
   .mast { padding-top: 0.5rem; }
   .status p { margin: 0; }
-  .status .status-wide { display: none; }
-  .status .status-narrow { display: block; }
   .toolbar { padding-top: 0.4rem; gap: 0.4rem; }
   .toolbar > * { flex: 0 1 auto; }
   .desks { padding-bottom: 0.4rem; }
@@ -502,4 +498,94 @@
   .card { padding: 0.6rem; border-radius: 0.8rem; }
   .card-title { font-size: 0.95rem; }
   .nest { inset: 0.25rem; }
+}
+
+/* ---- UI pass (items 85-120) ---- */
+
+/* Item 99: two status lines and a disclosure instead of seven paragraphs. */
+.status { display: flex; flex-direction: column; gap: 0.15rem; max-width: 40rem; }
+.status p { margin: 0; }
+.status-clock { font-variant-numeric: tabular-nums; color: #c6a15b; letter-spacing: 0.02em; }
+.status-counts { color: #f4efe6; }
+.status-health { color: #c9bfb2; }
+.status-more { color: #c9bfb2; }
+.status-more summary { cursor: pointer; width: fit-content; margin-left: auto; color: #c6a15b; }
+.status-more .ledger-line, .status-more .freshness-line, .status-more .status-progress { margin: 0.2rem 0 0; }
+.status-progress { color: #c9bfb2; }
+.status-offline {
+  display: flex; gap: 0.6rem; align-items: center; justify-content: flex-end;
+  color: #f4efe6; padding: 0.25rem 0.5rem; border-radius: 0.6rem;
+  background: rgba(143, 45, 50, 0.35); border: 1px solid rgba(143, 45, 50, 0.7);
+}
+.status-offline .retry {
+  min-height: 2.25rem; padding: 0 0.7rem; border-radius: 999px;
+  border: 1px solid rgba(244, 239, 230, 0.45); background: transparent;
+  color: #f4efe6; cursor: pointer;
+}
+.status-offline .retry:hover { background: rgba(244, 239, 230, 0.14); }
+
+/* Item 88: the local stamp sits under the UTC one, never a second column. */
+.card-when { display: flex; flex-direction: column; gap: 0.05rem; }
+.card-local { color: #8f8a80; font-size: 0.8rem; }
+
+/* Item 93: 583 cards mount, six or so are visible. The browser skips the rest
+   and remembers the real height after the first paint. */
+.cards > li { content-visibility: auto; contain-intrinsic-size: auto 104px; }
+
+/* Item 95: a failed source is a line; the ones that answered are one count. */
+.sources-failed { color: #f4efe6; }
+.sources-failed li { border-left: 2px solid rgba(143, 45, 50, 0.8); padding-left: 0.5rem; }
+.sources-ok { margin-top: 0.4rem; }
+.sources-ok summary { color: #c6a15b; cursor: pointer; }
+
+/* The desktop rail keeps the desk's height; the chips row scrolls, not wraps. */
+.desks { scroll-behavior: smooth; scrollbar-width: none; }
+.desks::-webkit-scrollbar { display: none; }
+
+.globe-inner { position: absolute; inset: 0; }
+.globe-slot:focus-visible { outline: 2px solid #c6a15b; outline-offset: -3px; }
+
+/* Item 112: a keyboard and touch path to the plotted points. */
+.globe-pins { position: absolute; z-index: 2; left: 0.75rem; right: 0.75rem; bottom: 3.4rem; display: flex; flex-wrap: wrap; gap: 0.4rem; max-height: 30%; overflow: auto; }
+.globe-pins button {
+  min-height: 2.25rem; padding: 0.2rem 0.6rem; border-radius: 999px;
+  border: 1px solid rgba(244, 239, 230, 0.35); background: rgba(16, 22, 26, 0.72);
+  color: #f4efe6; font-size: 0.82rem; cursor: pointer;
+}
+.globe-pins button:hover, .globe-pins button:focus-visible { border-color: #c6a15b; }
+.globe-pins button[data-must] { border-color: #8f2d32; background: rgba(143, 45, 50, 0.55); }
+
+/* Item 115: a home control for a pan/zoom surface. */
+.globe-actions { position: absolute; z-index: 2; right: 0.75rem; top: 0.75rem; display: flex; gap: 0.4rem; }
+.globe-actions button {
+  min-height: 2.25rem; padding: 0 0.7rem; border-radius: 999px;
+  border: 1px solid rgba(244, 239, 230, 0.35); background: rgba(16, 22, 26, 0.72);
+  color: #f4efe6; font-size: 0.82rem; cursor: pointer;
+}
+.globe-actions button:hover { border-color: #c6a15b; }
+.globe-lost {
+  position: absolute; inset: 0; z-index: 4; display: flex; flex-direction: column;
+  gap: 0.6rem; align-items: flex-start; justify-content: center; padding: 1.25rem;
+  background: rgba(16, 22, 26, 0.92);
+}
+.sr-only {
+  position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px;
+  overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0;
+}
+
+@media (max-width: 900px) {
+  .status { max-width: none; align-items: flex-start; }
+  .status-more summary { margin-left: 0; }
+  .status-offline { justify-content: flex-start; }
+}
+
+/* 390x844: the rail is the desk's content. Before this, the masthead ate 200 px
+   and the rail was a 135 px sliver under a 34dvh globe. */
+@media (max-width: 430px) {
+  .stage { height: 24dvh; min-height: 8rem; }
+  .status-counts { font-size: 0.86rem; }
+  .desks { padding-bottom: 0.3rem; }
+  .rail-head h1 { font-size: 1.25rem; }
+  .globe-actions { top: 0.4rem; right: 0.4rem; }
+  .globe-pins { bottom: 2.6rem; left: 0.4rem; right: 0.4rem; }
 }
