@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
 
 import {
+  BACKLOG_MS,
+  OWN_POLL_MS,
   P95_GOAL_MS,
   formatLag,
   freshnessLine,
@@ -85,24 +87,33 @@ describe("lag report", () => {
     expect(report.goalMet).toBe(true);
   });
 
-  it("counts a row our own poll brought in however long it waited (geo-p95)", () => {
-    // The 30 min backlog cut exists for first-poll history from an outside
-    // trigger. A row that arrived on our poll of its own feed waited on our
-    // cadence and our pass: that is the latency the p95 has to answer for, so
-    // it is counted even when the wait passes BACKLOG_MS.
-    const own = item("own", 45);
-    own.ownPoll = true;
-    const outside = item("outside", 45);
-    outside.ownPoll = false;
-    const report = freshnessReport([item("quick", 2), own, outside], now);
-    expect(report.last24h.n).toBe(2);
-    expect(report.last24h.ownPoll).toBe(1);
-    expect(report.last24h.backlog).toBe(1);
-    expect(report.last24h.p95Ms).toBe(45 * MIN);
+  it("counts a row our own poll brought in up to OWN_POLL_MS (geo-p95)", () => {
+    // The 30 min cut is for first-poll history from an outside trigger. A row
+    // that arrived on our poll of its own feed waited on our cadence and our
+    // pass, so a wait past 30 min is desk latency and is counted; a feed page
+    // re-served for hours is history in bulk and stays backlog.
+    const shown40 = item("own40", 40);
+    shown40.ownPoll = true;
+    const shown45 = item("outside45", 45);
+    shown45.ownPoll = false;
+    const report = freshnessReport([item("quick", 2), shown40, shown45], now);
+    // quick and the 40 min own-poll row are inside a cutoff; the 45 min row
+    // from an outside trigger is backlog.
+    expect(report.all.n).toBe(2);
+    expect(report.all.ownPoll).toBe(1);
+    expect(report.all.backlog).toBe(1);
+    expect(report.all.p95Ms).toBe(40 * MIN);
+    const stalePage = item("own200", 200);
+    stalePage.ownPoll = true;
+    const capped = freshnessReport([item("quick", 2), stalePage], now);
+    expect(capped.all.n).toBe(1);
+    expect(capped.all.ownPoll).toBe(0);
+    expect(capped.all.backlog).toBe(1);
+    expect(OWN_POLL_MS).toBeGreaterThan(BACKLOG_MS);
     // Without the flag the same row is first-poll history, not lag.
-    const withoutFlag = freshnessReport([item("quick", 2), outside], now);
-    expect(withoutFlag.last24h.n).toBe(1);
-    expect(withoutFlag.last24h.ownPoll).toBe(0);
+    const withoutFlag = freshnessReport([item("quick", 2), shown45], now);
+    expect(withoutFlag.all.n).toBe(1);
+    expect(withoutFlag.all.ownPoll).toBe(0);
   });
 
   it("meets the 20 minute goal when p95 is under it (t2456u)", () => {

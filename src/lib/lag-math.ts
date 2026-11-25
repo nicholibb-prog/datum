@@ -27,13 +27,11 @@ export interface FreshnessItem {
   /** Set once the item reached a published snapshot (see freshness-store). */
   shown?: boolean;
   /**
-   * geo-p95: the row arrived on a poll of the feed that publishes it (our
-   * fetch, not a publish trigger), so waiting on the poll cadence and the pass
-   * is OUR latency and is counted however long it is. `ownWaitMs` keeps the
-   * desk's own report free to cap an unreasonable value.
+   * geo-p95: the row arrived on a poll of the feed that publishes it, so any
+   * wait is OUR cadence and OUR pass, not an outside trigger. Counted up to
+   * OWN_POLL_MS so the count stays desk latency.
    */
   ownPoll?: boolean;
-  ownWaitMs?: number;
 }
 export interface FreshnessReport {
   generatedAt: number;
@@ -56,6 +54,14 @@ export const LAG_24H_MS = 24 * 60 * 60_000;
 export const P95_GOAL_MS = 20 * 60_000;
 /** Beyond this publish-to-shown lag a row is first-poll backlog, not fresh news. */
 export const BACKLOG_MS = 30 * 60_000;
+/**
+ * geo-p95: how long a row our own poll fetched may count. A live feed re-serves
+ * a page for minutes without a new stamp (NPR 60-90 min), and a slow feed's
+ * page is all older than any cutoff. The rows this desk can actually make fast
+ * wait on the 1-2 min poll and the 4 min pass, so three hours of own-poll wait
+ * is counted and anything past it is history the graph handed us in bulk.
+ */
+export const OWN_POLL_MS = 3 * 60 * 60_000;
 /** Don't grow the buffer forever: 24 h of rows is all the 24 h window needs. */
 export const MAX_SAMPLES = 5_000;
 /**
@@ -126,17 +132,19 @@ function windowOf(items: FreshnessItem[], now: number, windowMs: number): LagWin
     // the map to answer for; measure from when we could first have seen it.
     const skewed = item.fetchedAt != null && item.publishedAt - item.fetchedAt > CLOCK_SKEW_MS;
     const lagMs = skewed ? Math.max(0, item.shownAt - item.fetchedAt!) : shownLag;
-    // geo-p95: a row this desk's own poll of the feed brought in waited on our
-    // poll cadence and our pass; that is the latency the p95 has to answer for.
-    if (item.ownPoll === true) ownPoll += 1;
     // A backlog row is an item the source published long before this process
     // first saw it (a feed's whole history on first poll, or a late new feed).
     // It is not evidence of how fast a NEW report reaches the map, so it is
     // counted on its own (like no-publish rows) instead of skewing the median.
-    if (lagMs > BACKLOG_MS && item.ownPoll !== true) {
+    // geo-p95: a row our own poll fetched is desk latency, so for it the 30 min
+    // cut moves out to OWN_POLL_MS (a long feed re-serves a page for an hour);
+    // past that it is first-poll history like any other.
+    const cutoff = item.ownPoll === true ? OWN_POLL_MS : BACKLOG_MS;
+    if (lagMs > cutoff) {
       backlog += 1;
       continue;
     }
+    if (item.ownPoll === true) ownPoll += 1;
     lag.push(lagMs);
     if (item.fetchedAt != null) fetched.push(Math.max(0, item.fetchedAt - item.publishedAt));
   }
