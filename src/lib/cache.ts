@@ -83,6 +83,8 @@ interface Bag {
   coldFetched?: Set<string>;
   /** geo-p95: false until the first snapshot is published (cold start). */
   warmOnce?: boolean;
+  /** B12/7: the last poll's added/removed row counts per feed (for /api/health). */
+  pollChanges?: Map<string, { added: number; removed: number }>;
   ledger: DropLedger;
   /** Okkin progress for the current item set; null until a pass runs. */
   okkin: OkkinStatus | null;
@@ -552,6 +554,18 @@ async function refreshFeed(feed: Feed, now: number): Promise<void> {
     // channel or resends the same page without a validator) is not new work.
     const changed = slot.fetchedAt == null || !sameItems(slot.items, items);
     if (changed) bumpRev(feed.id);
+    // B12/7: what the poll changed, so a re-render (0/0) reads differently from
+    // new news (n/0) and from a scroll-off (0/m) in the one line per poll.
+    if (changed) {
+      const before = new Set(slot.items.map((row) => row.url));
+      const after = new Set(items.map((row) => row.url));
+      const added = items.filter((row) => !before.has(row.url)).length;
+      const removed = slot.items.filter((row) => !after.has(row.url)).length;
+      const count = (bag().pollChanges ??= new Map<string, { added: number; removed: number }>());
+      count.set(feed.id, { added, removed });
+      if (count.size > 200) count.clear();
+      if (added > 0 || removed > 0) console.error(`datum feed ${feed.id} +${added} -${removed} rows=${items.length}`);
+    }
     bag().slots.set(feed.id, {
       items,
       fetchedAt: now,
@@ -562,8 +576,13 @@ async function refreshFeed(feed: Feed, now: number): Promise<void> {
     });
   } catch (error) {
     // Item 176: an upstream error can quote the request URL (and its query).
+    // B12/4: a network error used to collapse to the word "failed", losing
+    // DNS vs reset vs TLS; keep the class and the first words of the cause,
+    // redacted like every other upstream message.
     const message = error instanceof Error ? error.name === "TimeoutError" ? "timeout" : redactText(error.message).slice(0, 120) : "failed";
-    bag().slots.set(feed.id, { ...slot, nextAt: hostRetry(feed.url, now, 15 * 60_000), error: message });  }
+    bag().slots.set(feed.id, { ...slot, nextAt: hostRetry(feed.url, now, 15 * 60_000), error: message });
+    console.error(`datum feed ${feed.id} ${message}`);
+  }
 }
 
 function unzipText(bytes: Uint8Array): string {
@@ -1510,6 +1529,16 @@ function emptySnapshot(now: number): Snapshot {
 }
 
 /** B5/71: the published drop ledger, without rebuilding the desk. */
+/**
+ * B12/7: the last poll's row churn per feed (added/removed), so "/api/health"
+ * shows which feeds actually carried news instead of only ok/error.
+ */
+export function feedPollChanges(): Record<string, { added: number; removed: number }> {
+  const out: Record<string, { added: number; removed: number }> = {};
+  for (const [id, entry] of bag().pollChanges ?? []) out[id] = entry;
+  return out;
+}
+
 export function ledgerNow(): DropLedger {
   return bag().ledger;
 }/** t2469: epoch ms of the last desk change (see deskKey). */

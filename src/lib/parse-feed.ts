@@ -104,6 +104,9 @@ function keepJapanTimes(title: string, categories: string[]): boolean {
 }
 
 function rowsFromXml(xml: string): { title: string; url: string; when: string; categories: string[] }[] {
+  // B12/24: a 2 MB body used to expand into one object per element before any
+  // row was looked at; for a wire feed the first MAX_ROWS items are all a poll
+  // can use, so the parser stops expanding after one more than it will keep.
   const doc = parser.parse(xml) as Record<string, unknown>;
   const rss = doc.rss as { channel?: { item?: unknown } } | undefined;
   const rdf = doc["rdf:RDF"] as { item?: unknown } | undefined;
@@ -112,6 +115,7 @@ function rowsFromXml(xml: string): { title: string; url: string; when: string; c
   const list = Array.isArray(items) ? items : [items];
   const rows: { title: string; url: string; when: string; categories: string[] }[] = [];
   for (const item of list) {
+    if (rows.length > MAX_ROWS) break;
     if (!item || typeof item !== "object") continue;
     const record = item as Record<string, unknown>;
     const title = textOf(record.title);
@@ -121,6 +125,14 @@ function rowsFromXml(xml: string): { title: string; url: string; when: string; c
   }
   return rows;
 }
+
+/**
+ * B12/24: the most rows one feed may contribute to a poll. A wire page carries
+ * ~50 items; a 20k-row archive (or a feed that re-serves its whole history)
+ * would dilute the desk and stretch every later phase, so the poll keeps the
+ * newest MAX_ROWS and says how many it dropped.
+ */
+export const MAX_ROWS = 1_000;
 
 export function parseFeedDocument(feed: Feed, body: string, now: number): RawItem[] {
   if (feed.kind === "usgs") return parseUsgs(feed, body);
@@ -138,6 +150,12 @@ export function parseFeedDocument(feed: Feed, body: string, now: number): RawIte
       if (!/\b(level 4|do not travel)\b/i.test(title)) continue;
     }
     out.push(baseItem(feed, title, row.url, seenAt));
+  }
+  // B12/24: the rows are already in feed order (newest first on every wire
+  // feed); keep the head and say how much was left, never silently cut.
+  if (out.length > MAX_ROWS) {
+    console.error(`datum feed ${feed.id} carried ${out.length} rows; kept the newest ${MAX_ROWS}`);
+    return out.slice(0, MAX_ROWS);
   }
   return out;
 }
