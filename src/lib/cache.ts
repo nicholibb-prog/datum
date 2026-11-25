@@ -75,6 +75,14 @@ interface Bag {
   logged: boolean;
   /** Every run-of-show event before the depth window (no per-day ceiling). */
   deskOf: GeoEvent[];
+  /**
+   * geo-p95: rows this process first fetched while the desk was down (a clean
+   * restart). The first snapshot after that is a cold start, and rows it shows
+   * belong to the cold-start census, not to the p95.
+   */
+  coldFetched?: Set<string>;
+  /** geo-p95: false until the first snapshot is published (cold start). */
+  warmOnce?: boolean;
   ledger: DropLedger;
   /** Okkin progress for the current item set; null until a pass runs. */
   okkin: OkkinStatus | null;
@@ -459,9 +467,17 @@ function recordFreshRows(items: RawItem[], now: number): void {
   for (const item of items) {
     const parsed = Date.parse(item.seenAt);
     const published = Number.isFinite(parsed) && parsed > 0 && parsed <= now + 1_000 ? parsed : null;
-    recordPublished(store, item.url, published, now);
+    const known = store.items.get(item.url) != null;
     const canonical = canonicalUrl(item.url) ?? item.url;
-    if (canonical && canonical !== item.url) recordPublished(store, canonical, published, now);
+    const aliasKnown = canonical === item.url || store.items.get(canonical) != null;
+    // geo-p95: a row (or its alias) the buffer does not hold was first fetched
+    // since the desk last published: if the desk shows it, it was waiting.
+    const cold = (bag().coldFetched ??= new Set());
+    if (!known) cold.add(item.url);
+    if (!aliasKnown) cold.add(canonical);
+    if (cold.size > 5_000) cold.clear();
+    recordPublished(store, item.url, published, now);
+    if (!aliasKnown) recordPublished(store, canonical, published, now);
     // t2468 (iter 1): a stamp that moved means the feed re-renders one time on
     // several rows; the row itself was seen earlier than its latest stamp.
     if (published != null) {
@@ -936,6 +952,13 @@ function pendingLabels(state: Bag): string[] {
   return pending;
 }
 
+/** geo-p95: the first snapshot after a restart is a cold start, not lag. */
+function shownOptions(state: Bag): { coldStart: boolean; firstFetched: ReadonlySet<string> } {
+  return { coldStart: !state.warmOnce, firstFetched: state.coldFetched ?? EMPTY_SET };
+}
+
+const EMPTY_SET: ReadonlySet<string> = new Set();
+
 /** t2469: one publish per quiet window. The stored row set is reused and only
  * the stamp moves, so a quiet desk keeps a truthful "updated" time without a
  * 1.7 s rebuild every 15 min. */
@@ -951,7 +974,7 @@ async function ensureFresh(now: number): Promise<Snapshot> {
       if (canonical) shown.push(canonical);
     }
   }
-  markShown(freshStore(), shown, now);
+  markShown(freshStore(), shown, now, shownOptions(state));
   publishDesk(deskKey(), built);
   publishedVersion = deskKeyState().version;
   return built;
@@ -1544,12 +1567,14 @@ async function buildAndPublish(): Promise<void> {
       }
     }
     const tShown = Date.now();
-    markShown(freshStore(), shown, Date.now());
+    markShown(freshStore(), shown, Date.now(), shownOptions(bag()));
     lap("markShown", tShown);
     const tPublish = Date.now();
     publishDesk(deskKeyFor(versionAtStart), built);
     lap("publishDesk", tPublish);
     publishedVersion = versionAtStart;
+    // geo-p95: the cold-start census ends with the first published snapshot.
+    bag().warmOnce = true;
     const coldMs = Date.now() - started;
     if (coldMs > COLD_SLOW_MS) console.error(`datum snapshot build ${coldMs}ms path=poller`);
   } catch (error) {

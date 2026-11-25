@@ -1,6 +1,6 @@
-import { describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it } from "vitest";
 
-import { assemble } from "@/lib/assemble";
+import { assemble, resetPermanent } from "@/lib/assemble";
 import { seedRawItems } from "@/lib/seed-fixture";
 import type { RawItem } from "@/lib/types";
 
@@ -9,6 +9,13 @@ import type { RawItem } from "@/lib/types";
 // 2026-11-16 and sorted above every live row.
 
 const NOW = Date.UTC(2026, 10, 16, 1, 30, 0); // 2026-11-16T01:30:00Z
+
+// B8/51/158: the prepared set is memoised per row list, so a test that changes
+// a stamp on the same rows must start from a cold stage.
+beforeEach(() => {
+  resetPermanent();
+  
+});
 
 /** Real seed rows (they satisfy locate/pins) with one stamp forced. */
 function rowsAt(seenAt: string): RawItem[] {

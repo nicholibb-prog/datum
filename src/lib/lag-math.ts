@@ -91,11 +91,16 @@ export function fetchedLine(report: FreshnessReport): string {
 }
 
 function windowOf(items: FreshnessItem[], now: number, windowMs: number): LagWindows {
-  const inWindow = items.filter((item) => !item.synthetic && now - item.shownAt <= windowMs && item.shownAt <= now + 1_000);
+  const inWindow = items.filter(
+    (item) => !item.synthetic && item.shown !== false && (item.shownAt ?? 0) > 0 && now - (item.shownAt ?? 0) <= windowMs && (item.shownAt ?? 0) <= now + 1_000,
+  );
+  // geo-p95: `shownAt` is filled at record time, so a sample that never reached
+  // a snapshot must say so (shown=false); otherwise every fetched row measures.
   const lag: number[] = [];
   const fetched: number[] = [];
   let noPublish = 0;
   let backlog = 0;
+
   for (const item of inWindow) {
     if (item.publishedAt == null) {
       noPublish += 1;
@@ -116,7 +121,8 @@ function windowOf(items: FreshnessItem[], now: number, windowMs: number): LagWin
     }
     lag.push(lagMs);
     if (item.fetchedAt != null) fetched.push(Math.max(0, item.fetchedAt - item.publishedAt));
-  }  lag.sort((a, b) => a - b);
+  }
+  lag.sort((a, b) => a - b);
   fetched.sort((a, b) => a - b);
   return {
     windowMs,

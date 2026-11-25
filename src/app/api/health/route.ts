@@ -1,4 +1,5 @@
 import { currentDesk, deskState } from "@/lib/desk-store";
+import { freshnessShape } from "@/lib/freshness-store";
 
 /**
  * Cheap liveness probe (item 181). The supervisor used to probe `/`, which
@@ -23,6 +24,9 @@ export async function GET() {
     ageMs: snap ? Math.max(0, Date.now() - snap.generatedAt) : null,
     phase: snap ? snap.phase : null,
     stale: snap ? snap.stale : true,
+    // geo-p95: the freshness buffer's shape (counts only), so a stalled p95 can
+    // be read from the wire: samples held, of those past the 24 h window.
+    freshness: freshnessShape(),
   };
   return Response.json(body, {
     headers: { "cache-control": "no-store", "x-datum-health": "1" },
