@@ -14,10 +14,14 @@ describe("bind host and desk token", () => {
     );
   });
 
-  it("stays on 127.0.0.1 when DASH_TOKEN is set, and then requires the token", () => {
-    expect(resolveBindHost({ DASH_TOKEN: "desk-token", BIND_HOST: "0.0.0.0" })).toBe("127.0.0.1");
-    expect(resolveBindHost({ DASH_TOKEN: "desk-token", BIND_HOST: "10.0.0.8" })).toBe("127.0.0.1");
+  it("keeps loopback unless a token allows a non-loopback bind, and then requires the token", () => {
+    // Non-loopback is refused until a token is set. The default, and any
+    // loopback name, stays put. A token does not by itself leave loopback.
     expect(resolveBindHost({ DASH_TOKEN: "desk-token" })).toBe("127.0.0.1");
+    expect(resolveBindHost({ DASH_TOKEN: "desk-token", BIND_HOST: "localhost" })).toBe("localhost");
+    expect(resolveBindHost({ BIND_HOST: "::1" })).toBe("::1");
+    expect(resolveBindHost({ DASH_TOKEN: "desk-token", BIND_HOST: "0.0.0.0" })).toBe("0.0.0.0");
+    expect(resolveBindHost({ DASH_TOKEN: "desk-token", BIND_HOST: "10.0.0.8" })).toBe("10.0.0.8");
     const now = Date.parse("2026-11-09T00:00:00.000Z");
     const secret = "test-only-session-secret";
     const locked = requestAllowed({

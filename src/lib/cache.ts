@@ -7,6 +7,7 @@ import { buildDesk, makeTicker } from "@/lib/assemble";
 import { deskKeyState, deskState, markDirty, publishDesk, readDesk, lastPublishedAt, trackFlight } from "@/lib/desk-store";
 import { BROWSER_AGENT, FEEDS, GDELT_INDEX, USER_AGENT, feedTimeoutMs, type Feed } from "@/lib/feeds";
 import { beginHostFetch, finishHostFetch, hostDelayMs, parseRetryAfter, releaseHost, type HostBackoff } from "@/lib/host-backoff";
+import { feedDelayMs, noteFeedFailure, type FeedBackoff } from "@/lib/feed-backoff";
 import { ruleTriage } from "@/lib/classify";
 import type { Triage } from "@/lib/okkin";
 import { splitClassifyPass, type SplitPassResult } from "@/lib/split";
@@ -70,6 +71,8 @@ interface Bag {
   revs: Map<string, number>;
   timer: ReturnType<typeof setInterval> | null;
   hosts: Map<string, HostBackoff>;
+  /** Timeouts and 5xx back off this feed only. 429/403 stay on `hosts`. */
+  feedBackoff: Map<string, FeedBackoff>;
   inflight: Set<string>;
   synthetic: boolean;
   logged: boolean;
@@ -279,6 +282,7 @@ function bag(): Bag {
       revs: new Map(),
       timer: null,
       hosts: new Map(),
+      feedBackoff: new Map(),
       inflight: new Set(),
       synthetic: false,
       logged: false,
@@ -301,6 +305,7 @@ function bag(): Bag {
   state.seen ??= new Map();
   state.timer ??= null;
   state.hosts ??= new Map();
+  state.feedBackoff ??= new Map();
   state.inflight ??= new Set();
   state.synthetic ??= false;
   state.logged ??= false;
@@ -357,6 +362,22 @@ export async function testRefreshFeed(feed: Feed, now: number, keepSlot = false)
   // (the hook returns before releaseHost runs), or the next fetch is skipped.
   await refreshFeed(feed, now);
   return state.slots.get(feed.id) ?? emptySlot();
+}
+
+/** Fixture bench: every feed is due, and GDELT stays out of this pass. */
+export function testForceDue(now: number): void {
+  const state = bag();
+  for (const feed of FEEDS) {
+    const slot = state.slots.get(feed.id) ?? emptySlot();
+    state.slots.set(feed.id, { ...slot, nextAt: now });
+  }
+  state.gdeltNextAt = now + 24 * 60 * 60_000;
+  state.inflight.clear();
+}
+
+/** One production poll of the feeds that are due. */
+export async function testRefreshDue(now: number): Promise<void> {
+  await refreshDue(now);
 }
 
 function hostOf(url: string): string {
@@ -507,6 +528,14 @@ function noteUnstableStamp(store: ReturnType<typeof freshStore>, url: string, ca
 async function refreshFeed(feed: Feed, now: number): Promise<void> {
   const state = bag();
   const slot = state.slots.get(feed.id) ?? emptySlot();
+  // A feed that just timed out or returned 5xx waits out its own clock.
+  // Sibling feeds on the same host are not held for that.
+  state.feedBackoff ??= new Map();
+  const feedWait = feedDelayMs(state.feedBackoff.get(feed.id), now);
+  if (feedWait > 0) {
+    state.slots.set(feed.id, { ...slot, nextAt: now + feedWait });
+    return;
+  }
   // B11/40: one feed cannot be polled more than FETCH_BUDGET_PER_HOUR times an
   // hour, whatever pulled it into the due list; the desk reports a line and
   // the other feeds are unaffected.
@@ -545,6 +574,7 @@ async function refreshFeed(feed: Feed, now: number): Promise<void> {
     if (response.status === 304) {
       // t2469: unchanged body; last-modified on the 304 is the same value we
       // sent, so keeping it avoids losing the validator many CDNs omit.
+      bag().feedBackoff?.delete(feed.id);
       bag().slots.set(feed.id, { ...slot, fetchedAt: now, nextAt: nextPollAt(feed, now, stateCycle(feed.id), true), error: null, etag: response.etag ?? slot.etag, modified: slot.modified ?? response.modified });
       return;
     }
@@ -568,6 +598,7 @@ async function refreshFeed(feed: Feed, now: number): Promise<void> {
       if (count.size > 200) count.clear();
       if (added > 0 || removed > 0) console.error(`datum feed ${feed.id} +${added} -${removed} rows=${items.length}`);
     }
+    bag().feedBackoff?.delete(feed.id);
     bag().slots.set(feed.id, {
       items,
       fetchedAt: now,
@@ -582,7 +613,14 @@ async function refreshFeed(feed: Feed, now: number): Promise<void> {
     // DNS vs reset vs TLS; keep the class and the first words of the cause,
     // redacted like every other upstream message.
     const message = error instanceof Error ? error.name === "TimeoutError" ? "timeout" : redactText(error.message).slice(0, 120) : "failed";
-    bag().slots.set(feed.id, { ...slot, nextAt: hostRetry(feed.url, now, 15 * 60_000), error: message });
+    const stateNow = bag();
+    stateNow.feedBackoff ??= new Map();
+    const failed = noteFeedFailure(stateNow.feedBackoff.get(feed.id), now);
+    stateNow.feedBackoff.set(feed.id, failed);
+    // Host 429/403 delay still wins when it is longer. The flat 15 min floor
+    // is gone: this feed's own exponential clock is the wait.
+    const nextAt = Math.max(hostRetry(feed.url, now, 0), failed.until);
+    stateNow.slots.set(feed.id, { ...slot, nextAt, error: message });
     console.error(`datum feed ${feed.id} ${message}`);
   }
 }
