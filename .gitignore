@@ -58,3 +58,18 @@ _bak-*/
 .scratch/
 *.tgz
 *.log
+
+# t2620 private-github-push
+*.db
+logs/
+dist/
+secrets/
+keys/
+tokens/
+*.key
+.next-prev/
+*.bak
+*_bak*
+out-deep
+.tmp-doc.html
+*.bak*
