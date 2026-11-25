@@ -4,7 +4,7 @@
  * (fetchedAt) and when it first reached a published snapshot (shownAt).
  * Only first times are kept, so a rebuild or a re-fetch never resets the lag.
  */
-import { freshnessReport, MAX_SAMPLES, type FreshnessItem, type FreshnessReport } from "@/lib/lag-math";
+import { freshnessReport, LAG_24H_MS, MAX_SAMPLES, type FreshnessItem, type FreshnessReport } from "@/lib/lag-math";
 
 export type FreshnessSample = FreshnessItem;
 
@@ -31,6 +31,29 @@ export function resetFreshness(): void {
 }
 
 /**
+ * Drops samples until there is room for the incoming row. Everything older than
+ * the 24 h window goes first (it can no longer be measured), then the oldest
+ * fetch, so a fresh row is never refused while a stale sample is kept. A full
+ * scan only happens at the limit; the poller adds a few rows a minute.
+ */
+function evictOldestFetched(store: FreshnessStore, now: number): void {
+  for (const [id, sample] of store.items) {
+    if (now - (sample.fetchedAt ?? 0) > LAG_24H_MS) store.items.delete(id);
+  }
+  if (store.items.size < MAX_SAMPLES) return;
+  let oldestId: string | null = null;
+  let oldest = Number.POSITIVE_INFINITY;
+  for (const [id, sample] of store.items) {
+    const at = sample.fetchedAt ?? 0;
+    if (at < oldest) {
+      oldest = at;
+      oldestId = id;
+    }
+  }
+  if (oldestId != null) store.items.delete(oldestId);
+}
+
+/**
  * Records an item seen for the first time in a fetch at `fetchedAt`.
  * publishedAt is the feed's own stamp, or null when the source gave none.
  */
@@ -46,10 +69,11 @@ export function recordPublished(
     if (prev.publishedAt == null && publishedAt != null) store.items.set(id, { ...prev, publishedAt });
     return;
   }
-  if (store.items.size >= MAX_SAMPLES) {
-    const oldest = store.items.keys().next().value;
-    if (oldest !== undefined) store.items.delete(oldest);
-  }
+  // geo-p95: the limit must drop the oldest FETCH, not the oldest insert. The
+  // poller re-inserts by feed order every poll, so the first-inserted key is a
+  // row that already left the 24 h window; evicting by insert order froze the
+  // printable set (88 rows, 56 min stale) and the p95 read ~29 min behind.
+  if (store.items.size >= MAX_SAMPLES) evictOldestFetched(store, fetchedAt);
   store.items.set(id, { id, publishedAt, fetchedAt, shownAt: fetchedAt, synthetic, shown: false });
 }
 
