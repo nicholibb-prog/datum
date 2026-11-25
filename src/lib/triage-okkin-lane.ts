@@ -10,7 +10,7 @@
  */
 import { isLocalRequest, resolveOllamaOrigin } from "@/lib/okkin";
 import { lanePrompt, parseLaneReply, type LaneDecision, type LaneRow } from "@/lib/triage-lane";
-import { okkinLaneBatchSize, okkinLaneCooldownMs, okkinKeepAlive, okkinNumCtx, okkinNumPredict } from "@/lib/triage-lane-config";
+import { geoBatchTimeoutMs, okkinLaneBatchSize, okkinLaneCooldownMs, okkinKeepAlive, okkinNumCtx, okkinNumPredict } from "@/lib/triage-lane-config";
 
 type Env = Record<string, string | undefined>;
 type Sleeper = (ms: number) => Promise<void>;
@@ -117,7 +117,7 @@ export async function laneBatch(
   model: string,
   env: Env = process.env,
   doFetch: typeof fetch = fetch,
-  timeoutMs = 120_000,
+  timeoutMs = geoBatchTimeoutMs(rows.length, env),
 ): Promise<LaneBatchResult> {
   if (rows.length === 0) return { ok: true, decisions: new Map(), tookMs: 1 };
   const started = Date.now();

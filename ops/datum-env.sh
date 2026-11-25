@@ -60,8 +60,9 @@ export DATUM_SUP_PIDFILE="$DATUM_DIR/data/datum-supervisor.pid"
 if [ -f "$DATUM_DIR/data/OKKIN_PAUSE" ]; then export OLLAMA_HOST=127.0.0.1:9; fi
 
 # t2548 cheap triage lane (all overridable; defaults in src/lib/triage-lane-config.ts).
-# One pass every 15 min (never above 19, so freshness stays under 20 min).
-export TRIAGE_PASS_INTERVAL_MS=${TRIAGE_PASS_INTERVAL_MS:-900000}
+# geo-t2560: one pass every 4 min (worst wait 4:00 - 1:00 slack + 2:00 poll =
+# 5:00), so the p95 run stays under 5 min; hard-clamped at 4 min in the lane.
+export TRIAGE_PASS_INTERVAL_MS=${TRIAGE_PASS_INTERVAL_MS:-240000}
 # Free local sort of every new row: short batches, a 20 s cool-down, 4b model,
 # num_ctx 2048, keep_alive 60s. The lane is skipped above 70% host RAM.
 # 24 rows per call: a 9B model answers 24 numbered rows completely in ~8 s,

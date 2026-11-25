@@ -160,11 +160,15 @@ export async function runTriageLane(rows: LaneRow[], options: LaneOptions): Prom
       continue;
     }
     answers.set(row.id, laneAsTriage(decision));
-    ledger.markDone(row.id, now);
   }
   result.escalated = toDeepseek.length;
   if (toDeepseek.length > 0) await deepseekLane(toDeepseek, { env, now, doFetch, ledger, budget, answers, result });
   else result.waiting = run.failed.length;
+  // geo-t2560: bank only the rows that actually got a row back from a model.
+  // deep-review (B7): a row the local lane marked but DeepSeek never answered
+  // (budget spent, batch error, a bug between the two lanes) was marked done
+  // and held off forever; it is re-offered on the next pass instead.
+  for (const id of answers.keys()) ledger.markDone(id, Date.now());
   result.tookMs = Math.max(1, Date.now() - started);
   return result;
 }
@@ -188,6 +192,7 @@ async function deepseekLane(
       result.deepseek.reason = `daily DeepSeek budget reached ($${snap.spentUsd.toFixed(4)} of $${snap.budgetUsd.toFixed(2)} on ${snap.day} MT); rows wait for the next MT day`;
       result.deepseek.spentTodayUsd = snap.spentUsd;
       result.waiting += chunk.length;
+      // geo-t2560: no reservation was opened, so settle nothing.
       return;
     }
     const call = await deepseekBatch(chunk, env, doFetch);
@@ -209,7 +214,6 @@ async function deepseekLane(
     // The batch reply carries no usage numbers, so the reservation stands as
     // the charge (it is an estimate above the measured batch cost).
     budget.settle(reservation, call.ok ? estimate : 0);
-    result.deepseek.spentTodayUsd = budget.snapshot(now).spentUsd;
   });
 }
 

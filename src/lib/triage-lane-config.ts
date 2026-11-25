@@ -18,10 +18,10 @@ type Env = Record<string, string | undefined>;
 
 /** Freshness goal from the brief: a row may not wait longer than this. */
 export const TRIAGE_FRESHNESS_GOAL_MS = 20 * 60_000;
-export const TRIAGE_PASS_INTERVAL_DEFAULT_MS = 15 * 60_000;
+export const TRIAGE_PASS_INTERVAL_DEFAULT_MS = 4 * 60_000;
 /** Anything past this is clamped: the pass must stay under 20 min. */
-export const TRIAGE_PASS_INTERVAL_MAX_MS = 19 * 60_000;
-export const TRIAGE_PASS_INTERVAL_MIN_MS = 60_000;
+export const TRIAGE_PASS_INTERVAL_MAX_MS = 4 * 60_000;
+export const TRIAGE_PASS_INTERVAL_MIN_MS = 45_000;
 
 export const OKKIN_RAM_LIMIT_PCT_DEFAULT = 70;
 export const OKKIN_BATCH_SIZE_DEFAULT = 24;
@@ -74,6 +74,19 @@ export function okkinNumPredict(env: Env = process.env): number {
 export function okkinKeepAlive(env: Env = process.env): string {
   const raw = (env.OKKIN_KEEP_ALIVE ?? "").trim();
   return raw || OKKIN_KEEP_ALIVE_DEFAULT;
+}
+
+/**
+ * geo-t2560: seconds one Okkin batch may take. A fixed 120 s cut off the slow
+ * 24-row batches (the live log shows 808 rows answered, then a batch that
+ * answered nothing: the model is answering but a long batch times out), and a
+ * failed batch marks every later row "failed" (they wait a whole pass). The
+ * budget is per row plus a fixed cost, clamped to 60..300 s.
+ */
+export function geoBatchTimeoutMs(rows: number, env: Env = process.env): number {
+  const perRow = num(env.OKKIN_TIMEOUT_PER_ROW_MS, 4_000, 1_000, 30_000);
+  const fixed = num(env.OKKIN_TIMEOUT_BASE_MS, 30_000, 5_000, 120_000);
+  return Math.max(60_000, Math.min(300_000, fixed + perRow * Math.max(1, rows)));
 }
 
 /** Hard daily DeepSeek cap, USD per Mountain Time calendar day. */

@@ -1,9 +1,11 @@
 /**
- * t2548: pass interval and freshness tests.
+ * t2548 / geo-t2560: pass interval and freshness tests.
  *
  * Before: the pass timer kicked every 5 s (OKKIN_KICK_MS) and a drain could
- * start a new 1,500-row pass every minute. Now a pass is due once per
- * TRIAGE_PASS_INTERVAL_MS (15 min), clamped under the 20 min freshness goal.
+ * start a new 1,500-row pass every minute. t2548 made a pass due once per
+ * TRIAGE_PASS_INTERVAL_MS (then 15 min). geo-t2560: the p95 run must stay
+ * under 5 min, so the default is now 4 min (worst wait 4:00 - 1:00 + 2:00 =
+ * 5:00) and nothing may stretch it past 4 min.
  */
 import { describe, expect, it } from "vitest";
 
@@ -18,22 +20,25 @@ import { OKKIN_KICK_MS } from "@/lib/cache";
 
 const MIN = 60_000;
 
-describe("t2548 pass interval", () => {
-  it("runs a pass every 15 minutes by default, under the 20 minute freshness goal", () => {
-    expect(passIntervalMs({})).toBe(15 * MIN);
-    expect(TRIAGE_PASS_INTERVAL_DEFAULT_MS).toBe(15 * MIN);
+describe("t2548/geo-t2560 pass interval", () => {
+  it("runs a pass every 4 minutes by default: inside the 5 min p95 run and the 20 min lag goal", () => {
+    expect(passIntervalMs({})).toBe(4 * MIN);
+    expect(TRIAGE_PASS_INTERVAL_DEFAULT_MS).toBe(4 * MIN);
     expect(passIntervalMs({})).toBeLessThan(TRIAGE_FRESHNESS_GOAL_MS);
+    // A row fetched just after a pass waits one interval minus the 1 min
+    // slack, plus one 2 min poll cycle, and must still fit the 5 min run.
+    expect(passIntervalMs({}) - MIN + 2 * MIN).toBeLessThanOrEqual(5 * MIN);
   });
 
-  it("is configurable but can never be set past 19 minutes", () => {
-    expect(passIntervalMs({ TRIAGE_PASS_INTERVAL_MS: String(5 * MIN) })).toBe(5 * MIN);
-    expect(passIntervalMs({ TRIAGE_PASS_INTERVAL_MS: "60000" })).toBe(1 * MIN);
-    // 45 min is clamped to the 19 min ceiling, not honoured.
+  it("is configurable but can never be set past 4 minutes", () => {
+    expect(passIntervalMs({ TRIAGE_PASS_INTERVAL_MS: String(3 * MIN) })).toBe(3 * MIN);
+    expect(passIntervalMs({ TRIAGE_PASS_INTERVAL_MS: "45000" })).toBe(45_000);
+    // 45 min is clamped to the 4 min ceiling, not honoured.
     expect(passIntervalMs({ TRIAGE_PASS_INTERVAL_MS: String(45 * MIN) })).toBe(TRIAGE_PASS_INTERVAL_MAX_MS);
-    expect(TRIAGE_PASS_INTERVAL_MAX_MS).toBe(19 * MIN);
+    expect(TRIAGE_PASS_INTERVAL_MAX_MS).toBe(4 * MIN);
     expect(TRIAGE_PASS_INTERVAL_MAX_MS).toBeLessThan(TRIAGE_FRESHNESS_GOAL_MS);
     // Garbage falls back to the default.
-    expect(passIntervalMs({ TRIAGE_PASS_INTERVAL_MS: "soon" })).toBe(15 * MIN);
+    expect(passIntervalMs({ TRIAGE_PASS_INTERVAL_MS: "soon" })).toBe(4 * MIN);
     expect(withinFreshness(45 * MIN, TRIAGE_FRESHNESS_GOAL_MS)).toBe(false);
   });
 
@@ -50,9 +55,9 @@ describe("t2548 pass interval", () => {
     expect(nextPassAt(t0, 15 * MIN, t0 + 60 * MIN)).toBe(t0 + 60 * MIN);
   });
 
-  it("no longer allows a pass every minute (the old 5 s kick)", () => {
+  it("schedules 15 passes an hour at the 4 min default (not a pass every kick)", () => {
     const oldPassesPerHour = Math.ceil(3_600_000 / OKKIN_KICK_MS / 12);
     expect(oldPassesPerHour).toBeGreaterThan(4 * 10);
-    expect(passSchedule(passIntervalMs({})).passesPerHour).toBe(4);
+    expect(passSchedule(passIntervalMs({})).passesPerHour).toBe(15);
   });
 });

@@ -22,7 +22,7 @@ import { budgetPathFor, ledgerPathFor } from "@/lib/triage-paths";
 
 describe("t2548 operator defaults", () => {
   it("keeps the brief's defaults", () => {
-    expect(TRIAGE_PASS_INTERVAL_DEFAULT_MS).toBe(15 * 60_000);
+    expect(TRIAGE_PASS_INTERVAL_DEFAULT_MS).toBe(4 * 60_000);
     expect(TRIAGE_PASS_INTERVAL_MAX_MS).toBeLessThan(20 * 60_000);
     expect(OKKIN_RAM_LIMIT_PCT_DEFAULT).toBe(70);
     expect(DEEPSEEK_DAILY_BUDGET_USD_DEFAULT).toBe(0.1);

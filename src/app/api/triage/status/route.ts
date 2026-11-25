@@ -2,6 +2,7 @@ import { existsSync } from "node:fs";
 import { join } from "node:path";
 
 import { triageStatus } from "@/lib/cache";
+import { spendReport } from "@/lib/spend-report";
 import { currentDesk } from "@/lib/desk-store";
 
 /**
@@ -17,6 +18,7 @@ export async function GET() {
     existsSync(join(dir, "data", name)),
   );
   const scheduler = triageStatus();
+  const spend = spendReport(Date.now());
   // The live last-pass record first; the published snapshot is the fallback for
   // a process that has just booted and has not run a pass yet.
   const okkin = scheduler.lastPass ?? snap?.okkin ?? null;
@@ -35,6 +37,8 @@ export async function GET() {
       rows: snap ? snap.events.length + snap.depth.length : 0,
       // Why the last pass did or did not start.
       scheduler,
+      // geo-t2560: DeepSeek spend for the MT day, from the guard's own ledger.
+      spend,
     },
     { headers: { "cache-control": "no-store", "x-datum-triage": "1" } },
   );
