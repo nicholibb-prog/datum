@@ -1,1 +1,0 @@
-src/lib/secret.ts  # skipped: name matches secrets/credentials rule

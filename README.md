@@ -20,7 +20,7 @@ npm run build
 npm start
 ```
 
-`npm start` listens on port 43123 and keeps polling the feeds once a minute. The timer stays referenced so the process does not drop the poller. No model call is made on that path. The socket is always `127.0.0.1`, even if `BIND_HOST` is set to something else. With `DASH_TOKEN` set, the token is required. A free tunnel is not part of the desk. A systemd unit that restarts on failure and stays on `127.0.0.1` is `ops/datum.service`.
+`npm start` listens on port **43123** (`PORT` overrides it; the unit does not) and polls due feeds about once a minute. The poll timer is unref'd so a bare process can exit; `ops/datum.service` and `npm start` keep the process up, and the server boot hook starts the poller without waiting for a browser. No model call is made on that path. The socket defaults to `127.0.0.1`. A non-loopback `BIND_HOST` is used only when `DASH_TOKEN` is set; without the token the process stays on loopback. A free tunnel is not part of the desk. The unit that restarts on failure and pins `127.0.0.1:43123` is `ops/datum.service`.
 
 The browser asks `/api/events` as soon as the page loads, then every 5 seconds while sources are still being fetched and every 15 seconds after that. An empty rail says whether the desk is still fetching, which feed failed, or that headlines arrived and none matched.
 
@@ -43,7 +43,7 @@ A seal appears only when a title matches a material rule, the item names a count
 
 ## Lock
 
-With `DASH_TOKEN` unset, the desk is open on `127.0.0.1` only. Setting `DASH_TOKEN` requires the token and still does not move the socket off `127.0.0.1`. Do not put the token in the shell history of a shared machine if you can avoid it, and do not commit it.
+With `DASH_TOKEN` unset, the desk is open on loopback only (`127.0.0.1` by default, port 43123). Setting `DASH_TOKEN` requires the token on every page and API route except the health probe. It also allows a non-loopback `BIND_HOST`. Do not put the token in the shell history of a shared machine if you can avoid it, and do not commit it. Responses carry a per-request Content-Security-Policy (a nonce on scripts in production; styles stay inline because React sets style attributes). Other headers are `X-Content-Type-Options`, `Referrer-Policy`, and `Permissions-Policy`. Production also sends `X-Frame-Options: DENY`.
 
 ```bash
 DASH_TOKEN='replace-with-a-long-random-string' BIND_HOST=127.0.0.1 npm run dev

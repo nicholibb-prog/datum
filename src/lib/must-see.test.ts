@@ -135,6 +135,28 @@ describe("material rules", () => {
     expect(events[0]?.themes).toContain("semiconductors");
   });
 
+  it("names each material rule from a title that states it", () => {
+    const cases: [string, string][] = [
+      ["Airstrike kills 12 people in Kharkiv", "reported_fatalities"],
+      ["A cross-border strike hit the town after midnight", "cross_border_strike"],
+      ["The president resigns after the vote", "leadership_removed"],
+      ["The army declares martial law in the capital", "coup_or_martial_law"],
+      ["OFAC sanctions a shipping company", "sanctions_package"],
+      ["Forces captured the city after a week of fighting", "territorial_control_claim"],
+      ["IAEA reports uranium enrichment beyond the agreed limit", "nuclear_or_radiological"],
+      ["An attack halted traffic in the Strait of Hormuz", "shipping_chokepoint"],
+      ["The government withdraws from the treaty this week", "treaty_or_recognition_change"],
+      ["Bureau of Industry and Security issues an export control rule", "export_control_rule"],
+      ["The stock exchange suspends trading in a market-wide halt", "market_wide_halt"],
+      ["Earthquake kills 40 people along the coast", "mass_casualty_disaster"],
+      ["The embassy ordered departure for non-essential staff", "evacuation_or_embassy_order"],
+    ];
+    for (const [title, reason] of cases) {
+      expect(reasonsFromTitle(title), title).toContain(reason);
+    }
+    expect(reasonsFromTitle("Cruise ship pianist rescued from the Pacific")).toEqual([]);
+  });
+
   it("states the seal gate without a verdict on the claim", async () => {
     expect(
       sealFacts({ reasons: ["reported_fatalities"], official: false, domainCount: 1, dataset: false, mustSee: false }),
