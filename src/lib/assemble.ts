@@ -88,6 +88,35 @@ function hashId(value: string): string {
   return eventId(value);
 }
 
+/**
+ * B9/48: `canonicalUrl` is a regex pipeline (~4-6 calls per row per build) and
+ * `hashId` is SHA-256 over it. Neither result changes for a given raw URL, so
+ * both are memoised for the process. The cache is bounded: a desk seen for a
+ * day is a few thousand URLs, and beyond CANON_CACHE_MAX the oldest entries
+ * go (a URL that returns re-computes it once; nothing is lost).
+ */
+const CANON_CACHE_MAX = 20_000;
+const canonCache = new Map<string, string>();
+const idCache = new Map<string, string>();
+
+export function canonicalCached(raw: string): string {
+  const hit = canonCache.get(raw);
+  if (hit !== undefined) return hit;
+  const value = canonicalUrl(raw) || raw;
+  if (canonCache.size >= CANON_CACHE_MAX) canonCache.delete(canonCache.keys().next().value as string);
+  canonCache.set(raw, value);
+  return value;
+}
+
+function hashIdCached(value: string): string {
+  const hit = idCache.get(value);
+  if (hit !== undefined) return hit;
+  const id = hashId(value);
+  if (idCache.size >= CANON_CACHE_MAX) idCache.delete(idCache.keys().next().value as string);
+  idCache.set(value, id);
+  return id;
+}
+
 function stamp(iso: string): number {
   const t = Date.parse(iso);
   return Number.isNaN(t) ? 0 : t;
@@ -231,7 +260,7 @@ export async function prepareLedger(raw: RawItem[], tick?: Tick): Promise<Prepar
   for (const item of raw) {
     if (tick && (scanned += 1) % CHUNK === 0) await tick();
     const title = sanitizeTitle(item.title);
-    const canonical = canonicalUrl(item.url);
+    const canonical = canonicalCached(item.url);
     if (!title || !canonical) {
       unusable.push({ title: item.title ?? "", url: item.url ?? "", outlet: item.outlet, reason: "no_title_or_url" });
       continue;
@@ -463,7 +492,7 @@ async function locate(raw: RawItem[], pins: PlacePin[], tick?: Tick): Promise<Pe
     for (const source of item.sources) {
       const key = source.url.trim();
       if (!key) continue;
-      duplicates.push({ detail: "duplicate", itemId: itemId({ url: key }), title: item.title, url: key, outlet: source.outlet, duplicates: hashId(target.canonical), kind: "near_title" });
+      duplicates.push({ detail: "duplicate", itemId: itemId({ url: key }), title: item.title, url: key, outlet: source.outlet, duplicates: hashIdCached(target.canonical), kind: "near_title" });
     }
   }
   // t2397: a story that arrived twice (identical URL, or the same canonical
@@ -475,7 +504,7 @@ async function locate(raw: RawItem[], pins: PlacePin[], tick?: Tick): Promise<Pe
     const head = prepared.find((row) => row.canonical === canonical);
     for (const key of siblings) {
       const outlet = raw.find((item) => (item.url ?? "").trim() === key)?.outlet ?? head?.outlet ?? "";
-      duplicates.push({ detail: "duplicate", itemId: itemId({ url: key }), title: head?.title ?? "", url: key, outlet, duplicates: hashId(canonical), kind: "same_url" });
+      duplicates.push({ detail: "duplicate", itemId: itemId({ url: key }), title: head?.title ?? "", url: key, outlet, duplicates: hashIdCached(canonical), kind: "same_url" });
     }
   }
 
@@ -488,7 +517,7 @@ async function locate(raw: RawItem[], pins: PlacePin[], tick?: Tick): Promise<Pe
 
   const pinByUrl = new Map<string, PlacePin[]>();
   for (const pin of pins) {
-    const key = canonicalUrl(pin.url);
+    const key = canonicalCached(pin.url);
     if (!key) continue;
     const list = pinByUrl.get(key) ?? [];
     list.push(pin);
@@ -585,7 +614,7 @@ async function locate(raw: RawItem[], pins: PlacePin[], tick?: Tick): Promise<Pe
     const gate =
       (reasons.size > 0 && !bareCasualty && (row.item.datasetAlert || corroborated || (official && placeOrDesk))) ||
       (row.item.triage?.classified === true && row.item.triage.geo === "yes");
-    const id = hashId(row.item.canonical);
+    const id = hashIdCached(row.item.canonical);
     const triage = row.item.triage;
     const classification: Classification = triage ? (triage.classified ? "okkin" : "rules") : "unclassified";
     events.push({
@@ -624,12 +653,12 @@ async function locate(raw: RawItem[], pins: PlacePin[], tick?: Tick): Promise<Pe
   // shared a canonical URL were compared by canonical in the first version of
   // this loop and the rest were never described. Events carry that key, so the
   // lookup is exactly that set; compiled once, not per row.
-  const byId = new Map(prepared.map((row) => [hashId(row.canonical), row]));
+  const byId = new Map(prepared.map((row) => [hashIdCached(row.canonical), row]));
   const rejectedRows = [];
   const splitKeptRows: Omit<DuplicateRecord, "detail" | "kind">[] = [];
   const splitDescribe = (item: Prepared): Omit<DuplicateRecord, "detail" | "kind"> => ({
     ...describe(item),
-    duplicates: hashId(item.canonical),
+    duplicates: hashIdCached(item.canonical),
   });
   for (const event of events) {
     const head = byId.get(event.id);
@@ -671,7 +700,7 @@ async function locate(raw: RawItem[], pins: PlacePin[], tick?: Tick): Promise<Pe
   // just described stayed on the desk as well as in the ledger.
   // A rejected row still becomes an event: it is how the depth shells and the
   // ledger stay inspectable. Only the desk filter below removes it.
-  for (const row of rejectedRows) (row as { canonical?: string }).canonical = canonicalUrl(row.url) || row.url;
+  for (const row of rejectedRows) (row as { canonical?: string }).canonical = canonicalCached(row.url);
 
   // t2397 row ledger: one account per ingested ROW (outlet + raw URL), never
   // per event, so the totals can be checked against the parser output:
@@ -686,7 +715,7 @@ async function locate(raw: RawItem[], pins: PlacePin[], tick?: Tick): Promise<Pe
   // Identity is outlet + RAW url. `rejectedRows` still carries it; `rejected`
   // holds the canonical URL that went into the ledger, so it cannot be used.
   const rejectedKeys = new Set(rejectedRows.map((row) => rowKey(row.outlet, row.url)));
-  const rejectedCanon = new Set(rejectedRows.map((row) => (row as { canonical?: string }).canonical ?? (canonicalUrl(row.url) || row.url)));
+  const rejectedCanon = new Set(rejectedRows.map((row) => (row as { canonical?: string }).canonical ?? canonicalCached(row.url)));
   const deskEvents = events.filter((event) => !rejectedCanon.has(event.id));
   const deskUrls = new Set<string>();
   for (const event of deskEvents) {
@@ -785,7 +814,7 @@ export async function buildDesk(
   for (let i = 0; i < raw.length; i += 1) {
     if (tick && i % CHUNK === 0) await tick();
     const item = raw[i]!;
-    const classification = anon?.get(hashId(canonicalUrl(item.url) || item.url));
+    const classification = anon?.get(hashIdCached(canonicalCached(item.url)));
     triaged.push({ ...item, triage: triageFor(item, classification) });
   }
   const permanent = await permanentFor(triaged, pins, memoSeed, tick);
@@ -831,7 +860,7 @@ export async function buildDesk(
   // pass had just described stayed on the desk as well as in the ledger. The
   // reject pass now records each row's canonical key; match on that.
   const rejectedCanon = new Set(
-    permanent.rejected.map((row) => row.canonical ?? hashId(canonicalUrl(row.url) || row.url)),
+    permanent.rejected.map((row) => row.canonical ?? hashIdCached(canonicalCached(row.url))),
   );
   const deskOf = order(sealed.filter((event) => !rejectedCanon.has(event.id)));
   if (process.env.DATUM_TIMING) {

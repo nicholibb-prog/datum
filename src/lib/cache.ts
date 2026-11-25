@@ -87,6 +87,8 @@ interface Bag {
   okkinFlight: Promise<void> | null;
   okkinSummaries: Record<string, string>;
   okkinAnnotations: Record<string, Triage>;
+  /** B9/53: bumped whenever okkinAnnotations is replaced (the per-build memo). */
+  okkinAnnotationsAt?: number;
   /** t2411: who classified each item ("deepseek"/"okkin") and why. */
   okkinCalls: Record<string, { classifiedBy: "deepseek" | "okkin"; reason: "private" | "controversial" | "ds-fallback" | null }>;
   /** t2411: ids currently queued for Okkin, with the reason they wait. */
@@ -714,20 +716,41 @@ function logLedger(ledger: DropLedger, now = Date.now()): void {
  * records as `classified: false` (shown as `rules`). Nothing is left without
  * a call, so a model outage costs tags, not items.
  */
-function triageMap(state: Bag): Map<string, Classification> {
+function triageMap(state: Bag, cache?: TrieMapMemo): Map<string, Classification> {
   const calls = new Map<string, Classification>();
   const base = state.okkinAnnotations ?? {};
   const keys = Object.keys(base);
   if (keys.length === 0) return calls;
   // t2469: annotations are keyed by canonical url; reuse the alias map the
   // poller keeps instead of re-canonicalising every url on every build.
+  // B9/53: one build asked for this map twice (the build and the annotate
+  // pass); when a build passes its memo the second call reuses the first map.
+  const memo = cache?.triage;
+  if (memo && memo.entries === keys.length && memo.at === state.okkinAnnotationsAt) return memo.map;
   const aliases = freshStore().aliases;
   for (const [key, triage] of Object.entries(base)) {
     calls.set(key, triage.classified ? "okkin" : "rules");
     const raw = aliases?.get(key);
     if (raw) calls.set(raw, triage.classified ? "okkin" : "rules");
   }
+  if (cache) cache.triage = { entries: keys.length, at: state.okkinAnnotationsAt, map: calls };
   return calls;
+}
+
+/**
+ * B9/53: per-build memo for derived maps. A build is one `snapshot()` call,
+ * so the object lives that long; nothing survives into the next build.
+ */
+export interface TrieMapMemo {
+  triage?: { entries: number; at: number | undefined; map: Map<string, Classification> };
+}
+
+/** B9/53: the memo returns the same map while the annotation object is unchanged. */
+export function triageMapForTest(
+  state: { okkinAnnotations: Record<string, unknown>; okkinAnnotationsAt?: number },
+  memo?: TrieMapMemo,
+): Map<string, Classification> {
+  return triageMap(state as unknown as Bag, memo);
 }
 
 /** Item 1: yields to the event loop every CHUNK rows (see assemble.ts). */
@@ -745,7 +768,8 @@ export async function snapshot(now = Date.now()): Promise<Snapshot> {
   const annotations = state.okkinAnnotations ?? {};
   const summaries = state.okkinSummaries ?? {};
   const aliases = freshStore().aliases ?? new Map<string, string>();
-  const fallback = triageMap(state);
+  const buildMemo: TrieMapMemo = {};
+  const fallback = triageMap(state, buildMemo);
   const tBuild = Date.now();
   const built = await buildDesk(raw, state.pins, now, state.seen, undefined, fallback, yieldToLoop);
   if (process.env.DATUM_TIMING) console.error(`    snapshot buildDesk ${Date.now() - tBuild}ms rows=${raw.length}`);
@@ -1009,6 +1033,7 @@ export function startOkkinPass(
       const leftovers = offered.filter((item) => !settled.has(item.id)).length;
       state.okkinSummaries = boundRecord(summaries);
       state.okkinAnnotations = boundRecord(annotations);
+      state.okkinAnnotationsAt = (state.okkinAnnotationsAt ?? 0) + 1;
       state.okkinCalls = boundRecord(calls);
       // Items a model answered leave the queue; the rest stay for a retry.
       for (const id of result.byId.keys()) delete queue[id];
@@ -1180,6 +1205,7 @@ function cheapPass(state: Bag, items: { id: string; title: string; outlet: strin
         if (triage.summary) summaries[id] = triage.summary;
       }
       state.okkinAnnotations = boundRecord(annotations);
+      state.okkinAnnotationsAt = (state.okkinAnnotationsAt ?? 0) + 1;
       state.okkinSummaries = boundRecord(summaries);
       state.okkin = {
         ran: run.okkin.ran,
