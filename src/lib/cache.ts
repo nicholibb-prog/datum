@@ -855,6 +855,29 @@ const SNAPSHOT_CHUNK = 64;
 /** Item 1: one time-gated ticker for every phase, so ticks track CPU not rows. */
 const yieldToLoop = makeTicker(() => new Promise<void>((resolve) => setImmediate(resolve)));
 
+/**
+ * B9/158: the build id for the memo. Keyed by the exact row list (sorted raw
+ * URLs plus the pin count), not by a timestamp: the poller rebuilds every
+ * ~1 min over rows it fetched seconds ago, so a stamp would miss on every
+ * publish. A re-stamped row is the same URL and the same build; an add, a
+ * remove or a pin move is a new key, and a hit still re-derives every clock
+ * field (seenAt clamp, firstSeen, freshness windows).
+ */
+export function buildMemoKey(raw: { url: string }[], pins: unknown[]): string {
+  const urls = raw.map((row) => row.url ?? "").sort();
+  return `${urls.length}:${pins.length}:${hashString(urls.join("\n"))}`;
+}
+
+/** FNV-1a over the joined urls: short and stable, collision cost is one stale memo slot. */
+function hashString(value: string): string {
+  let hash = 0x811c9dc5;
+  for (let i = 0; i < value.length; i += 1) {
+    hash ^= value.charCodeAt(i);
+    hash = Math.imul(hash, 0x01000193);
+  }
+  return (hash >>> 0).toString(16);
+}
+
 export async function snapshot(now = Date.now()): Promise<Snapshot> {
   const state = bag();
   const raw = FEEDS.flatMap((feed) => state.slots.get(feed.id)?.items ?? []);
@@ -868,7 +891,7 @@ export async function snapshot(now = Date.now()): Promise<Snapshot> {
   const buildMemo: TrieMapMemo = {};
   const fallback = triageMap(state, buildMemo);
   const tBuild = Date.now();
-  const built = await buildDesk(raw, state.pins, now, state.seen, undefined, fallback, yieldToLoop);
+  const built = await buildDesk(raw, state.pins, now, state.seen, buildMemoKey(raw, state.pins), fallback, yieldToLoop);
   if (process.env.DATUM_TIMING) console.error(`    snapshot buildDesk ${Date.now() - tBuild}ms rows=${raw.length}`);
   // No server-side ceiling and no per-outlet cap: the rail carries every
   // anchored event from the last 24h (geo-t2397u).
