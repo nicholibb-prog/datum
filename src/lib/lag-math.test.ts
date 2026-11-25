@@ -4,6 +4,7 @@ import {
   BACKLOG_MS,
   OWN_POLL_MS,
   P95_GOAL_MS,
+  availabilityAt,
   formatLag,
   freshnessLine,
   freshnessReport,
@@ -169,6 +170,48 @@ describe("lag report", () => {
     expect(report.last30m.p95Ms).toBeNull();
     expect(report.last24h.n).toBe(0);
     expect(report.last24h.backlog).toBe(1);
+  });
+
+  it("measures fetch time minus availability, not an old publish stamp", () => {
+    const fetchedAt = now;
+    // Three hours old on the page, but it was not in the feed 90s ago.
+    expect(availabilityAt(now - 3 * 60 * MIN, fetchedAt, now - 90_000)).toBe(now - 90_000);
+    // Published after the previous poll: the stamp is when we could first fetch it.
+    expect(availabilityAt(now - 20_000, fetchedAt, now - 90_000)).toBe(now - 20_000);
+    // First page: the stamp is the story's age, not a moment we were late.
+    expect(availabilityAt(now - 3 * 60 * MIN, fetchedAt, null)).toBeNull();
+    // No stamp, but the row was absent last poll.
+    expect(availabilityAt(null, fetchedAt, now - 90_000)).toBe(now - 90_000);
+    // A stamp that leads the fetch by more than the skew allowance is not availability.
+    expect(availabilityAt(now + 60 * MIN, fetchedAt, now - 90_000)).toBe(fetchedAt);
+
+    const appeared: FreshnessItem = {
+      id: "appeared",
+      publishedAt: now - 3 * 60 * MIN,
+      availableAt: now - 90_000,
+      fetchedAt,
+      shownAt: now,
+      synthetic: false,
+      shown: true,
+      ownPoll: true,
+    };
+    // A page of stories already sitting there, own-poll, ages spread up to the
+    // old 3 hour cap. That distribution's p95 is ~2.9 h if those ages count.
+    const census: FreshnessItem[] = Array.from({ length: 100 }, (_, i) => ({
+      id: `census-${i}`,
+      publishedAt: now - Math.round(((i + 1) / 100) * 3 * 60 * MIN),
+      availableAt: null,
+      fetchedAt,
+      shownAt: now,
+      synthetic: false,
+      shown: true,
+      ownPoll: true,
+    }));
+    const report = freshnessReport([...census, appeared], now);
+    expect(report.last24h.backlog).toBe(100);
+    expect(report.last24h.n).toBe(1);
+    expect(report.last24h.p95Ms).toBe(90_000);
+    expect(report.last24h.p95Ms).toBeLessThan(5 * MIN);
   });
 
   it("formats a short line for the dashboard", () => {

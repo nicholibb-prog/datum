@@ -111,13 +111,22 @@ export function recordPublished(
   synthetic = false,
   /** geo-p95: our own poll of the feeding feed added the id on this fetch. */
   ownPoll = false,
+  /**
+   * When the row became available. Pass null for a row already on the first
+   * page we fetched. Omit only for callers that predate that distinction;
+   * those samples keep the publish stamp as their start.
+   */
+  availableAt?: number | null,
 ): void {
+  const availability = availableAt === undefined ? publishedAt : availableAt;
   const prev = store.items.get(id);
   if (prev) {
     if (prev.publishedAt == null && publishedAt != null) store.items.set(id, { ...prev, publishedAt });
     // geo-p95: the alias entry is written first; the row's own key follows in
     // the same poll, so a first fetch that is our poll marks it as ours.
     if (!prev.ownPoll && ownPoll) store.items.set(id, { ...prev, ownPoll: true });
+    // The first observation stands. A later poll must not turn a census row
+    // into a lag sample by copying an old publish stamp.
     return;
   }
   // geo-p95: the limit must drop the oldest FETCH, not the oldest insert. The
@@ -125,7 +134,7 @@ export function recordPublished(
   // row that already left the 24 h window; evicting by insert order froze the
   // printable set (88 rows, 56 min stale) and the p95 read ~29 min behind.
   if (store.items.size >= MAX_SAMPLES) evictOldestFetched(store, fetchedAt);
-  store.items.set(id, { id, publishedAt, fetchedAt, shownAt: fetchedAt, synthetic, shown: false, ownPoll });
+  store.items.set(id, { id, publishedAt, fetchedAt, shownAt: fetchedAt, synthetic, shown: false, ownPoll, availableAt: availability });
 }
 
 /** geo-p95: fetched-to-shown beyond this is first-poll history, not lag. */
