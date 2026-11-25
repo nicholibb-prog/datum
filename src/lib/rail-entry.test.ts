@@ -29,12 +29,13 @@ function row(id: string, layer: "political" | "physical" = "political"): GeoEven
   };
 }
 
-const fmt = (iso: string, zone: string) => ({ utc: `${zone}:${iso.slice(11, 16)}` });
+const fmt = (iso: string, zone: string) => ({ utc: `${zone}:${iso.slice(11, 16)}`, local: `local:${iso.slice(11, 16)}` });
 
 describe("toRailEntry", () => {
   it("keeps the event fields and adds the formatted stamp", () => {
     const entry = toRailEntry(row("a"), "UTC", fmt);
     expect(entry.when).toBe("UTC:22:00");
+    expect(entry.whenLocal).toBe("local:22:00");
     expect(entry.by).toBe("Wire");
     expect(entry.layer).toBe("political");
     expect(entry.id).toBe("a");

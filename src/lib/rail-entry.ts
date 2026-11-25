@@ -7,11 +7,22 @@ import type { GeoEvent } from "@/lib/types";
  */
 export interface RailEntry extends GeoEvent {
   when: string;
+  /**
+   * The viewer's own zone, alongside the UTC stamp (item 88). Empty until the
+   * zone has settled on the client, so the server render and the first client
+   * render agree and no text flips.
+   */
+  whenLocal: string;
   by: string;
 }
 
-export function toRailEntry(event: GeoEvent, zone: string, format: (iso: string, zone: string) => { utc: string }): RailEntry {
-  return { ...event, when: format(event.seenAt, zone).utc, by: event.outlet };
+export function toRailEntry(
+  event: GeoEvent,
+  zone: string,
+  format: (iso: string, zone: string) => { utc: string; local: string },
+): RailEntry {
+  const stamp = format(event.seenAt, zone);
+  return { ...event, when: stamp.utc, whenLocal: stamp.local, by: event.outlet };
 }
 
 /** Every entry's own GeoEvent, flattened once, so nesting never falls back to []. */
