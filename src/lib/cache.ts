@@ -19,6 +19,7 @@ import { redactError, redactText } from "@/lib/redact";
 import { passDue } from "@/lib/triage-schedule";
 import { passIntervalMs } from "@/lib/triage-lane-config";
 import { ensembleTriageOn, itemsPerMinute, passLine, runCheapPass } from "@/lib/triage-pass";
+import { mayFetch, newFetchBudget, recordFetch, type FetchBudget } from "@/lib/fetch-budget";
 import { canonicalUrl } from "@/lib/url";
 import type { Classification } from "@/lib/types";
 import { parseFeedDocument } from "@/lib/parse-feed";
@@ -87,6 +88,9 @@ interface Bag {
   okkinFlight: Promise<void> | null;
   okkinSummaries: Record<string, string>;
   okkinAnnotations: Record<string, Triage>;
+  /** B11/40: the per-feed hour budget and the ids already reported. */
+  fetchBudget?: FetchBudget;
+  fetchBudgetLogged?: Set<string>;
   /** B9/53: bumped whenever okkinAnnotations is replaced (the per-build memo). */
   okkinAnnotationsAt?: number;
   /** t2411: who classified each item ("deepseek"/"okkin") and why. */
@@ -481,7 +485,20 @@ function noteUnstableStamp(store: ReturnType<typeof freshStore>, url: string, ca
 }
 
 async function refreshFeed(feed: Feed, now: number): Promise<void> {
-  const slot = bag().slots.get(feed.id) ?? emptySlot();
+  const state = bag();
+  const slot = state.slots.get(feed.id) ?? emptySlot();
+  // B11/40: one feed cannot be polled more than FETCH_BUDGET_PER_HOUR times an
+  // hour, whatever pulled it into the due list; the desk reports a line and
+  // the other feeds are unaffected.
+  state.fetchBudget ??= newFetchBudget(now);
+  if (!mayFetch(state.fetchBudget, feed.id, now)) {
+    if (!state.fetchBudgetLogged?.has(feed.id)) {
+      (state.fetchBudgetLogged ??= new Set()).add(feed.id);
+      console.error(`datum feed ${feed.id} fetching too often; held for the rest of the hour`);
+    }
+    return;
+  }
+  recordFetch(state.fetchBudget, feed.id, now);
   // t2397: the fuller agent fixes Arab News' 403; the Accept-Language header
   // asks the edge for the English edition (first hop only, never forwarded).
   const headers: Record<string, string> =
