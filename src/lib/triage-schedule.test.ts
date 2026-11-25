@@ -9,7 +9,7 @@
  */
 import { describe, expect, it } from "vitest";
 
-import { nextPassAt, passDue, passSchedule, withinFreshness } from "@/lib/triage-schedule";
+import { nextPassAt, passDue, passSchedule, withinFreshness, worstWaitMs } from "@/lib/triage-schedule";
 import {
   TRIAGE_FRESHNESS_GOAL_MS,
   TRIAGE_PASS_INTERVAL_DEFAULT_MS,
@@ -49,7 +49,15 @@ describe("t2548/geo-t2560 pass interval", () => {
     expect(schedule.passesPerHour).toBe(4);
     expect(nextPassAt(null, 15 * MIN, t0)).toBe(t0);
     expect(nextPassAt(t0, 15 * MIN, t0 + 1000)).toBe(t0 + 14 * MIN);
+    // geo-p95: 4 min is paced from start to start, not finish to start.
+    expect(nextPassAt(t0, 4 * MIN, t0 + 1000)).toBe(t0 + 3 * MIN);
+    expect(nextPassAt(t0, 45_000, t0)).toBe(t0 + 60_000);
     expect(passDue(t0, 15 * MIN, t0 + 13 * MIN)).toBe(false);
+    // geo-p95: a failed or slow pass does not push the next one further out.
+    expect(nextPassAt(t0, 4 * MIN, t0 + 40 * MIN)).toBe(t0 + 40 * MIN);
+    // Worst wait: one start gap plus one pass run (a row landing mid-pass).
+    expect(worstWaitMs(4 * MIN, 45_000)).toBe(4 * MIN - MIN + 45_000);
+    expect(worstWaitMs(4 * MIN, 45_000)).toBeLessThanOrEqual(5 * MIN);
     expect(passDue(t0, 15 * MIN, t0 + 14 * MIN)).toBe(true);
     // A long stall does not schedule a burst of catch-up passes.
     expect(nextPassAt(t0, 15 * MIN, t0 + 60 * MIN)).toBe(t0 + 60 * MIN);

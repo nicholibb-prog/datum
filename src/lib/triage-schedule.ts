@@ -32,10 +32,33 @@ export function passSchedule(intervalMs: number): PassSchedule {
   };
 }
 
+/**
+ * geo-p95: how long one pass may run before the next is due anyway. A pass is
+ * paced from when it STARTED, not when it finished: with a 45 s pass the old
+ * finish-to-start rule waited 3 min 15 s between passes, and the p95 rows that
+ * wait out a whole cycle paid for the pass's own runtime.
+ */
+export const TRIAGE_PASS_MIN_START_GAP_MS = 60_000;
+
 /** Epoch ms of the next pass, given the last one (never in the past). */
 export function nextPassAt(lastPassAt: number | null, intervalMs: number, now: number = Date.now()): number {
   if (lastPassAt === null) return now;
-  return Math.max(now, lastPassAt + Math.max(60_000, intervalMs) - TRIAGE_PASS_SLACK_MS);
+  const interval = Math.max(60_000, intervalMs);
+  // Never two overlapping passes (a start inside a short pass is still later).
+  const startGap = interval <= TRIAGE_PASS_MIN_START_GAP_MS ? interval : interval - TRIAGE_PASS_SLACK_MS;
+  return Math.max(now, lastPassAt + startGap);
+}
+
+/**
+ * geo-p95: how long a ready row waits for the next pass, including the pass's
+ * own run. A row fetched right after a start waits one start gap; a row that
+ * lands mid-pass waits the rest of the gap plus one pass. The pass interval
+ * alone understates the wait, so this is the number the 5 min check uses.
+ */
+export function worstWaitMs(intervalMs: number, passRunMs: number): number {
+  const interval = Math.max(60_000, Math.floor(intervalMs));
+  const gap = interval <= TRIAGE_PASS_MIN_START_GAP_MS ? interval : interval - TRIAGE_PASS_SLACK_MS;
+  return gap + Math.max(0, Math.floor(passRunMs));
 }
 
 export function passDue(lastPassAt: number | null, intervalMs: number, now: number = Date.now()): boolean {
