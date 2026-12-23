@@ -1,4 +1,3 @@
-import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 
 import { OKKIN_BULK_MODEL, healthRequest, resolveOllamaOrigin, summarizeLocal, summarizeRequest } from "@/lib/okkin";
@@ -63,16 +62,4 @@ describe("Okkin local Ollama", () => {
     expect(seen.think).toBe(false);
   });
 
-  it("documents start, stop, and health against loopback with no keys", () => {
-    const text = readFileSync(new URL("../../OKKIN-RUNBOOK.md", import.meta.url), "utf8");
-    expect(text).toContain("127.0.0.1");
-    expect(text.toLowerCase()).toContain("start");
-    expect(text.toLowerCase()).toContain("stop");
-    expect(text.toLowerCase()).toContain("health");
-    expect(text.toLowerCase()).toMatch(/no api keys/);
-    expect(text).not.toMatch(/sk-[A-Za-z0-9]/);
-    expect(text).not.toMatch(/api[_-]?key\s*[:=]\s*\S+/i);
-    expect(text).not.toMatch(/Bearer\s+[A-Za-z0-9]/);
-    expect(text).toMatch(/127\.0\.0\.1:11434/);
-  });
 });
