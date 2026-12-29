@@ -117,19 +117,20 @@ describe("lag report", () => {
     expect(withoutFlag.all.ownPoll).toBe(0);
   });
 
-  it("meets the 5 minute goal when p95 is under it", () => {
+  it("meets the 20 minute goal when p95 is under it (t2456u)", () => {
     const report = freshnessReport([item("a", 1), item("b", 2), item("c", 3)], now);
     expect(report.last30m.p95Ms).toBe(3 * MIN);
     expect(report.goalMet).toBe(true);
-    expect(P95_GOAL_MS).toBe(5 * MIN);
-    expect(report.p95GoalMs).toBe(300_000);
+    expect(P95_GOAL_MS).toBe(20 * MIN);
+    expect(report.p95GoalMs).toBe(1_200_000);
   });
 
-  it("fails the goal as soon as p95 is past it", () => {
-    const under = freshnessReport([item("a", 1), item("b", 2), item("c", 5)], now);
+  it("fails the goal only past 20 minutes, not past 5 (t2456u)", () => {
+    const under = freshnessReport([item("a", 1), item("b", 6), item("c", 19)], now);
+    expect(under.p95GoalMs).toBe(1_200_000);
     expect(under.goalMet).toBe(true);
-    const over = freshnessReport([item("a", 1), item("b", 2), item("c", 6)], now);
-    expect(over.last30m.p95Ms).toBe(6 * MIN);
+    const over = freshnessReport([item("a", 1), item("b", 6), item("c", 21)], now);
+    expect(over.last30m.p95Ms).toBe(21 * MIN);
     expect(over.goalMet).toBe(false);
   });
 

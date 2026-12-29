@@ -550,7 +550,7 @@
 .status-triage { color: #f4efe6; }
 .status-more { color: #c9bfb2; }
 .status-more summary { cursor: pointer; width: fit-content; margin-left: auto; color: #c6a15b; }
-.status-more .ledger-line, .status-more .freshness-line, .status-more .status-progress, .status-more .status-lanes { margin: 0.2rem 0 0; }
+.status-more .ledger-line, .status-more .freshness-line, .status-more .status-progress { margin: 0.2rem 0 0; }
 .status-progress { color: #c9bfb2; }
 .status-offline {
   display: flex; gap: 0.6rem; align-items: center; justify-content: flex-end;

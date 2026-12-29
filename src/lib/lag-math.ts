@@ -59,13 +59,8 @@ export interface FreshnessReport {
 
 export const LAG_30M_MS = 30 * 60_000;
 export const LAG_24H_MS = 24 * 60 * 60_000;
-/**
- * The one freshness target of this desk: 95 of 100 headlines are on the map
- * within 5 minutes of the source publishing them in its feed. No model is part
- * of that path. The page, SPEC.md, the README and the tests all mean this number.
- */
-export const P95_GOAL_MS = 5 * 60_000;
-export const P95_GOAL_TEXT = `${P95_GOAL_MS / 60_000} min`;
+/** t2456u: the owner's goal is p95 under 20 minutes (was 5 min until t2456u). */
+export const P95_GOAL_MS = 20 * 60_000;
 /** Beyond this publish-to-shown lag a row is first-poll backlog, not fresh news. */
 export const BACKLOG_MS = 30 * 60_000;
 /**
@@ -135,7 +130,7 @@ export function formatLag(ms: number | null): string {
 export function freshnessLine(report: FreshnessReport): string {
   const part = (label: string, w: LagWindows) =>
     `${label} median ${formatLag(w.medianMs)} · p95 ${formatLag(w.p95Ms)} (${w.n}${w.noPublish ? ` + ${w.noPublish} no time` : ""}${w.backlog ? ` + ${w.backlog} backlog` : ""})`;
-  return `Freshness ${part("30m", report.last30m)} · ${part("24h", report.last24h)} ${report.goalMet ? "· goal met" : `· over ${P95_GOAL_TEXT}`}`;
+  return `Freshness ${part("30m", report.last30m)} · ${part("24h", report.last24h)} ${report.goalMet ? "· goal met" : "· over 20 min"}`;
 }
 
 /**

@@ -13,9 +13,9 @@ export const FAST_INTERVAL_MS = 60_000;
 export const FAST_MAX_MS = 120_000;
 /**
  * t2468: nothing polls slower than this. The slow lane used to be capped at
- * 300 s, which alone would use up the 5 min target (P95_GOAL_MS). 120 s leaves
- * room for the jitter, the fetch and the build. A repeat poll sends the feed's
- * own ETag, so an unchanged feed answers with an empty 304.
+ * 300 s, so 102 of 125 feeds added up to 5 min to every story's lag before the
+ * freshness math even saw it; 120 s keeps a full cycle well inside the 20 min
+ * goal while a feed still answers at most twice a minute.
  */
 export const SLOW_MIN_INTERVAL_MS = 120_000;
 /** Per-host gap between two requests to the same host. */

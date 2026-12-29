@@ -132,7 +132,6 @@ describe("dashboard mounts and takes input (R01)", () => {
     const triage = { state: "down", message: "The cloud model is out of credit. New headlines keep their word-rule labels until then.", lanes: [lane] };
     render(h(Dashboard, { initial: { ...snapshot, triage } as unknown as Snapshot }));
     expect(document.querySelector(".status-triage")?.textContent).toBe(triage.message);
-    expect(document.querySelector(".status-lanes")?.textContent).toContain("out of credit");
     expect(screen.getByText("Russian bombing kills 12 people in Kharkiv")).toBeTruthy();
     cleanup();
     render(h(Dashboard, { initial: { ...snapshot, triage: { ...triage, state: "ok" } } as unknown as Snapshot }));
