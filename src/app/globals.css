@@ -1,8 +1,19 @@
 @import "tailwindcss";
-@import "tw-animate-css";
-@import "shadcn/tailwind.css";
 
 @custom-variant dark (&:is(.dark *));
+
+/* The state names the components in src/components/ui use (from shadcn/ui). */
+@custom-variant data-horizontal {
+  &:where([data-orientation="horizontal"]) {
+    @slot;
+  }
+}
+
+@custom-variant data-vertical {
+  &:where([data-orientation="vertical"]) {
+    @slot;
+  }
+}
 
 @theme inline {
   --color-background: var(--background);
@@ -466,13 +477,12 @@
 
 @media (prefers-reduced-motion: reduce) {
   .card, .doll, .glass { transition: none; }
-  /* W13: the primitives ship `transition-all`, a 1px press nudge, and an animated
-     tooltip popup. Unlayered CSS outranks the utility classes, so this wins. */
+  /* W13: the primitives ship `transition-all`, and a 1px press
+     nudge. Unlayered CSS outranks the utility classes, so this wins. */
   [data-slot="button"],
   [data-slot="input"],
   [data-slot="badge"],
-  [data-slot="scroll-area-viewport"],
-  [data-slot="tooltip-content"] {
+  [data-slot="scroll-area-viewport"] {
     transition: none;
     animation: none;
   }

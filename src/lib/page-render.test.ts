@@ -1,5 +1,4 @@
 import { ServerResponse } from "node:http";
-import { readFileSync } from "node:fs";
 import { createElement as h } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
@@ -11,7 +10,6 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { Separator } from "@/components/ui/separator";
-import { TooltipProvider } from "@/components/ui/tooltip";
 import type { RailEntry } from "@/lib/rail-entry";
 import type { GeoEvent, Snapshot } from "@/lib/types";
 
@@ -59,7 +57,7 @@ describe("renderToBuffer", () => {
 });
 
 /**
- * W13: the six primitives, rendered the way the server renders them. These are
+ * W13: the primitives, rendered the way the server renders them. These are
  * contract tests: each one pins a class or attribute that a narrow-screen or
  * keyboard user depends on, so a later restyle cannot quietly drop it.
  */
@@ -117,16 +115,6 @@ describe("ui primitives at 360px and by keyboard (W13)", () => {
       expect(html).toContain(`aria-orientation="${orientation}"`);
       expect(html).toContain("bg-border");
     }
-  });
-});
-
-describe("tooltip provider (W13)", () => {
-  it("leaves base-ui's own 600 ms hover delay alone", () => {
-    // The wrapper forced delay=0, so every tooltip opened the instant the
-    // pointer crossed a control instead of after the primitive's delay.
-    const source = readFileSync(new URL("../components/ui/tooltip.tsx", import.meta.url), "utf8");
-    expect(source).not.toMatch(/delay\s*=\s*0\b/);
-    expect(renderToStaticMarkup(h(TooltipProvider, null, h("p", null, "child")))).toContain("<p>child</p>");
   });
 });
 

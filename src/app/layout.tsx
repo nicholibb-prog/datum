@@ -2,7 +2,6 @@ import type { ReactNode } from "react";
 import type { Metadata } from "next";
 import { Cormorant_Garamond, Source_Sans_3 } from "next/font/google";
 
-import { TooltipProvider } from "@/components/ui/tooltip";
 import "./globals.css";
 
 const display = Cormorant_Garamond({
@@ -33,7 +32,7 @@ export default function RootLayout({ children }: { children: ReactNode }) {
         <a className="skip-link" href="#rail">
           Skip to the rail
         </a>
-        <TooltipProvider>{children}</TooltipProvider>
+        {children}
       </body>
     </html>
   );

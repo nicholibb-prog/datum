@@ -18,7 +18,6 @@ import { createElement } from "react";
 import { vi } from "vitest";
 
 import { Dashboard } from "@/components/dashboard";
-import { TooltipProvider } from "@/components/ui/tooltip";
 import { assemble } from "@/lib/assemble";
 import type { DropLedger } from "@/lib/drop-log";
 import type { RailCapInfo } from "@/lib/rail-status";
@@ -169,7 +168,7 @@ export async function seedSnapshot(extraRows: RawItem[] = [], railCap?: RailCapI
 }
 
 /**
- * Mounts `<Dashboard />` (inside the tooltip provider the page uses) and waits
+ * Mounts `<Dashboard />` and waits
  * one macrotask, because the desk restores its view from the URL on a deferred
  * tick. Returns the testing-library result plus a `userEvent` session.
  */
@@ -177,7 +176,7 @@ export async function mountDashboard(overrides: MountOverrides = {}): Promise<Da
   installDomShims();
   const { extraRows, railCap, ...snapshotOverrides } = overrides;
   const snapshot: HarnessSnapshot = { ...(await seedSnapshot(extraRows, railCap)), ...snapshotOverrides };
-  const result = render(createElement(TooltipProvider, null, createElement(Dashboard, { initial: snapshot })));
+  const result = render(createElement(Dashboard, { initial: snapshot }));
   // The URL restore is deferred one tick (dashboard.tsx); without this the
   // first keystroke can land before `restored` flips and the test races it.
   // Inside `act` so the state update the tick causes is flushed before return.
