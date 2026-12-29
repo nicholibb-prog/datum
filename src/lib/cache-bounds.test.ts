@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { boundMap, boundRecord } from "@/lib/cache";
+import { boundMap } from "@/lib/cache";
 
 describe("per-url side tables are bounded (items 212/156)", () => {
   it("boundMap evicts the oldest keys and stops at the cap", () => {
@@ -12,15 +12,6 @@ describe("per-url side tables are bounded (items 212/156)", () => {
     expect(map.has("u40")).toBe(true);
     expect(map.has("u39")).toBe(false);
     expect(map.has("u0")).toBe(false);
-  });
-
-  it("boundRecord keeps the newest keys and preserves the record shape", () => {
-    const record: Record<string, number> = {};
-    for (let index = 0; index < 40; index += 1) record[`id${index}`] = index;
-    const bounded = boundRecord(record, 12);
-    expect(Object.keys(bounded)).toHaveLength(12);
-    expect(bounded.id39).toBe(39);
-    expect(bounded.id0).toBeUndefined();
   });
 
   it("never evicts below the live window size", () => {

@@ -9,7 +9,7 @@ import {
 } from "@/lib/assemble";
 import { eventId } from "@/lib/drop-log";
 import type { PlacePin } from "@/lib/pins";
-import type { Classification, RawItem } from "@/lib/types";
+import type { RawItem, Triage } from "@/lib/types";
 
 /**
  * Mutation tests for src/lib/assemble.ts (release gate G6, >= 75% killed).
@@ -440,9 +440,9 @@ describe("prepareLedger: DATUM_TIMING", () => {
   });
 });
 
-function annotationsFor(items: RawItem[]): Map<string, Classification> {
-  const map = new Map<string, Classification>();
-  for (const item of items) map.set(eventId(canonicalCached(item.url)), "local");
+function annotationsFor(items: RawItem[]): Map<string, Triage> {
+  const map = new Map<string, Triage>();
+  for (const item of items) if (item.triage) map.set(eventId(canonicalCached(item.url)), item.triage);
   return map;
 }
 
@@ -1020,19 +1020,6 @@ describe("buildDesk: reject pass and ledger", () => {
     expect(desk.ledger.rejected).toBe(1);
     expect(desk.ledger.reconciled).toBe(true);
     expect(desk.ledger.byReason.not_geopolitical).toBe(1);
-  });
-
-  it("rejects a legacy rule verdict of geo=no with its own reason", async () => {
-    const items = [
-      row({
-        title: "Parliament approves the 2027 budget in Ukraine",
-        url: "https://example.org/rule-no",
-        triage: { geo: "no", category: "government", countries: ["UKR"], summary: "x", classified: false },
-      }),
-    ];
-    const desk = await buildDesk(items, [], NOW, undefined, undefined, annotationsFor(items));
-    expect(desk.ledger.rejected).toBe(1);
-    expect(desk.ledger.byReason.classified_not_geopolitical).toBe(1);
   });
 
   it("keeps a model verdict of geo=yes with no other anchor", async () => {

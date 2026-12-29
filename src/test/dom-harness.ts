@@ -159,7 +159,6 @@ function snapshotOf(events: Snapshot["events"], railCap?: RailCapInfo): HarnessS
       rail: railCap,
     },
     okkin: null,
-    summaries: {},
   };
 }
 

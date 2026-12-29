@@ -176,7 +176,7 @@
   letter-spacing: -0.03em;
 }
 
-.sub, .status, .desk-note, .projection, .fine, .empty, .card-meta, .card-time, .card-reasons, .doll-copy, .doll-kicker, .physical-label {
+.sub, .status, .desk-note, .projection, .fine, .empty, .card-meta, .card-verdict, .card-time, .card-reasons, .doll-copy, .doll-kicker, .physical-label {
   color: #c9bfb2;
   font-size: 0.92rem;
   line-height: 1.4;
@@ -739,6 +739,7 @@
   .fine,
   .empty,
   .card-meta,
+  .card-verdict,
   .card-time,
   .card-reasons,
   .doll-copy,

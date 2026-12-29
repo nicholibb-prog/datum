@@ -4,7 +4,7 @@
  * reason string is always recorded in the drop ledger; nothing is dropped
  * without a reason.
  */
-export type RejectReason = "not_geopolitical" | "classified_not_geopolitical";
+export type RejectReason = "not_geopolitical";
 
 /**
  * Subject matter that never clears the bar on its own, even when a country is

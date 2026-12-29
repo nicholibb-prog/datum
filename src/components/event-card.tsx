@@ -6,6 +6,7 @@ import { reportedByLabel } from "@/lib/corroboration";
 import type { RailEntry } from "@/lib/rail-entry";
 import { Badge } from "@/components/ui/badge";
 import { CLASS_LABEL, REASON_GLOSS } from "@/lib/types";
+import { verdictLabel } from "@/lib/verdict-label";
 
 interface CardProps {
   event: RailEntry;
@@ -27,6 +28,7 @@ function EventCardInner({ event, fresh, onOpen }: CardProps) {
   const flag = event.mustSee ? event.mustSeeReasons[0] ?? "must see" : "";
   // The local stamp sits under the UTC one and only when it differs, so a UTC
   // viewer (and the server render) sees one line, not two identical ones.
+  const verdict = verdictLabel(event);
   const local = event.whenLocal && event.whenLocal !== event.when ? event.whenLocal : "";
   return (
     <button
@@ -58,6 +60,7 @@ function EventCardInner({ event, fresh, onOpen }: CardProps) {
         {event.outlet} · {CLASS_LABEL[event.outletClass]}
         {` · ${reportedByLabel(event.sources)}`}
       </span>
+      {verdict ? <span className="card-verdict">{verdict}</span> : null}
       {reasons.length > 1 ? <span className="card-reasons">{reasons.slice(1).join(" · ")}</span> : null}
     </button>
   );
@@ -83,6 +86,7 @@ export function sameCard(prev: CardProps, next: CardProps): boolean {
     prev.event.mustSeeReasons.join("\u0000") === next.event.mustSeeReasons.join("\u0000") &&
     prev.event.outlet === next.event.outlet &&
     prev.event.outletClass === next.event.outletClass &&
+    verdictLabel(prev.event) === verdictLabel(next.event) &&
     reportedByLabel(prev.event.sources) === reportedByLabel(next.event.sources)
   );
 }

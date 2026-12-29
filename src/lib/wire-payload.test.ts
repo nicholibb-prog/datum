@@ -43,7 +43,6 @@ function snapshot(): Snapshot {
       records: [record],
     },
     okkin: null,
-    summaries: {},
   };
 }
 
@@ -96,17 +95,6 @@ describe("events wire payload (items 65/66)", () => {
     const response = await jsonResponse(new Request("http://127.0.0.1/api/events"), { hello: "world" });
     expect(response.headers.get("content-encoding")).toBeNull();
     expect(await response.json()).toEqual({ hello: "world" });
-  });
-});
-
-describe("summaries off the wire (B5/83)", () => {
-  it("drops the summaries map but keeps each event's own summary", () => {
-    const snap = snapshot();
-    snap.summaries = { "row-1": "one line" };
-    const payload = wirePayload(snap);
-    expect("summaries" in payload).toBe(false);
-    // The server snapshot keeps it (the events carry their own copy too).
-    expect(snap.summaries).toEqual({ "row-1": "one line" });
   });
 });
 

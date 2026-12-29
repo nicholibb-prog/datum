@@ -8,8 +8,6 @@ import { deskKeyState, deskState, markDirty, publishDesk, readDesk, lastPublishe
 import { BROWSER_AGENT, FEEDS, GDELT_INDEX, USER_AGENT, feedTimeoutMs, type Feed } from "@/lib/feeds";
 import { beginHostFetch, finishHostFetch, hostDelayMs, parseRetryAfter, releaseHost, type HostBackoff } from "@/lib/host-backoff";
 import { feedDelayMs, noteFeedFailure, type FeedBackoff } from "@/lib/feed-backoff";
-import { ruleTriage } from "@/lib/classify";
-import type { Triage } from "@/lib/types";
 import { DISK_CHECK_MS, diskLow, guardDisk } from "@/lib/disk-guard";
 import { LaneHealth, type LaneName } from "@/lib/lane-health";
 import { triageView, type TriageView } from "@/lib/lane-message";
@@ -24,10 +22,11 @@ import { defaultBudget, runTriageLane, triageMode } from "@/lib/triage-lane-run"
 import { itemsPerMinute, passLine } from "@/lib/triage-pass";
 import { mayFetch, newFetchBudget, recordFetch, type FetchBudget } from "@/lib/fetch-budget";
 import { canonicalUrl } from "@/lib/url";
-import type { Classification } from "@/lib/types";
 import { feedBodyProblem, parseFeedDocument } from "@/lib/parse-feed";
 import { expandPins, mentionUrls, pinsFromExport, type PlacePin } from "@/lib/pins";
-import { isSeedMode, seedRawItems } from "@/lib/seed-fixture";
+import { eventId } from "@/lib/drop-log";
+import { laneAsTriage } from "@/lib/triage-lane";
+import { isSeedMode, SEED_VERDICTS, seedRawItems } from "@/lib/seed-fixture";
 import type { DropLedger } from "@/lib/drop-log";
 import { markShown, recordPublished, freshStore, freshnessNow } from "@/lib/freshness-store";
 import { holdsPrivateDetail } from "@/lib/privacy-gate";
@@ -98,15 +97,11 @@ interface Bag {
   /** t2468: the persistent triage ledger (data/triage-ledger.jsonl). */
   triage?: TriageLedger;
   okkinFlight: Promise<void> | null;
-  okkinSummaries: Record<string, string>;
-  okkinAnnotations: Record<string, Triage>;
   /** B11/40: the per-feed hour budget and the ids already reported. */
   fetchBudget?: FetchBudget;
   fetchBudgetLogged?: Set<string>;
   /** G19: rolling 60 s counters for the optional --metrics line. */
   logMetrics?: { at: number; polls: number; refreshes: number; errors: number; latencies: number[] };
-  /** B9/53: bumped whenever okkinAnnotations is replaced (the per-build memo). */
-  okkinAnnotationsAt?: number;
   /** Ids on the rail of the last build: what a reader sees first. */
   railIds?: Set<string>;
   /** Which model lanes are resting after a failure, and why. */
@@ -123,34 +118,13 @@ interface Bag {
 const OKKIN_TIMER_MS = 5_000;
 export const OKKIN_KICK_MS = OKKIN_TIMER_MS;
 /**
- * Item 212/156: a hard ceiling on the per-url side tables (triage annotations,
- * summaries, call records, and the feed-stamp memo). They are keyed by URL and
- * nothing ever removed an entry, so a long-lived process grows by every row it
- * has ever seen. The cap is far above the live window (~4-5k rows), so it only
- * evicts history, never current rows; an evicted row keeps its ledger entry and
- * is simply shown untriaged if it ever comes back.
+ * Item 212/156: a hard ceiling on the feed-stamp memo, which is keyed by URL and
+ * would otherwise grow by every row a long-lived process has ever seen. It is
+ * far above the live window (~4-5k rows), so it only evicts history.
  */
 const SIDE_TABLE_MAX = 25_000;
 
-/**
- * B8/156: the per-url tables are pruned to ids the desk still holds. The cap
- * above only bites at 25k, far above the ~4-5k live rows, so a process that
- * runs for a day kept every row it had ever seen (annotations, summaries,
- * calls, queue, and the feed-stamp memo). Rows still in `keep` are never
- * touched: the ledger keeps ids, not the Triage, so a pruned annotation is an
- * answer lost, not a row re-asked.
- */
-export function pruneRecord<V>(record: Record<string, V>, keep: Set<string> | Map<string, unknown>): number {
-  let removed = 0;
-  for (const key of Object.keys(record)) {
-    if (keep.has(key)) continue;
-    delete record[key];
-    removed += 1;
-  }
-  return removed;
-}
-
-/** B8/158: same for a Set of ids (gdeltSeen). */
+/** Drops the ids of a Set (gdeltSeen) that nothing needs any more. */
 export function pruneSet(set: Set<string>, keep: Set<string> | Map<string, unknown>): number {
   let removed = 0;
   for (const key of [...set]) {
@@ -175,8 +149,7 @@ export function pruneSideTables(state: Bag = bag()): number {
     keepIds.add(event.url);
     for (const source of event.sources) keepIds.add(source.url);
   }
-  let removed = pruneRecord(state.okkinAnnotations, keepIds);
-  removed += pruneRecord(state.okkinSummaries, keepIds);
+  let removed = 0;
   // B8/10: gdeltSeen remembers which daily export files were ingested; keep
   // yesterday's and today's (a mention can name either), never the archive.
   if (state.gdeltSeen.size > 4) pruneSet(state.gdeltSeen, new Set([...state.gdeltSeen].slice(-2)));
@@ -201,18 +174,6 @@ export function boundMap<K, V>(map: Map<K, V>, max = SIDE_TABLE_MAX): void {
     if (excess-- <= 0) break;
     map.delete(key);
   }
-}
-
-/** Same bound for the plain objects the desk persists in its bag. */
-export function boundRecord<V>(record: Record<string, V>, max = SIDE_TABLE_MAX): Record<string, V> {
-  const keys = Object.keys(record);
-  let excess = keys.length - max;
-  if (excess <= 0) return record;
-  for (const key of keys) {
-    if (excess-- <= 0) break;
-    delete record[key];
-  }
-  return record;
 }
 export function triageLedgerPath(env: Record<string, string | undefined> = process.env): string {
   const raw = (env.TRIAGE_LEDGER_FILE ?? "").trim();
@@ -260,8 +221,6 @@ function bag(): Bag {
       ledger: { ingested: 0, shown: 0, duplicates: 0, rejected: 0, reconciled: true, byReason: {}, byReasonRowsUnlisted: 0, records: [] },
       okkin: null,
       okkinFlight: null,
-      okkinSummaries: {},
-      okkinAnnotations: {},
       lanes: new LaneHealth(),
     };
   }
@@ -281,29 +240,8 @@ function bag(): Bag {
   state.ledger ??= { ingested: 0, shown: 0, duplicates: 0, rejected: 0, reconciled: true, byReason: {}, byReasonRowsUnlisted: 0, records: [] };
   state.triage ??= new TriageLedger(triageLedgerPath());
   state.okkinFlight ??= null;
-  state.okkinSummaries ??= {};
-  state.okkinAnnotations ??= {};
   state.lanes ??= new LaneHealth();
   return state;
-}
-
-/**
- * Attaches the last Okkin annotation. t2397: an item the model failed on (or
- * has not reached yet) is tagged by the rule classifier instead of being left
- * unclassified, so every row keeps a geo tag, category and summary.
- */
-/** t2469: one badge per row. On boot the annotation map only holds the first
- *  ~275 rows' canonical keys, so the try/catch + regex fallback ran ruleTriage
- *  on thousands of rows per build. Key by the row's own url, then its canonical. */
-function classifyEvent(event: GeoEvent, triage: Triage | undefined, summary: string | undefined, canonical: Map<string, string>, fallback: Map<string, Classification>): GeoEvent {
-  if (triage?.classified) {
-    return { ...event, classification: triage.classifiedBy ?? "local", geo: triage.geo, category: triage.category, summary: summary ?? triage.summary };
-  }
-  const key = canonical.get(event.url) ?? canonicalUrl(event.url);
-  const known = key ? fallback.get(key) ?? fallback.get(event.url) : fallback.get(event.url);
-  if (known && known !== "rules" && key && triage) return { ...event, classification: known };
-  const rule = ruleTriage(event.title, event.outlet);
-  return { ...event, classification: "rules", geo: rule.geo, category: rule.category, summary: rule.summary };
 }
 
 function emptySlot(): FeedSlot {
@@ -941,68 +879,14 @@ function logLedger(ledger: DropLedger, now = Date.now()): void {
   console.error(line);
 }
 
-/**
- * t2397: the classifier's verdict per desk key. Okkin's last annotation wins;
- * a row the model has not reached gets the rule fallback, which the build
- * records as `classified: false` (shown as `rules`). Nothing is left without
- * a call, so a model outage costs tags, not items.
- */
-function triageMap(state: Bag, cache?: TrieMapMemo): Map<string, Classification> {
-  const calls = new Map<string, Classification>();
-  const base = state.okkinAnnotations ?? {};
-  const keys = Object.keys(base);
-  if (keys.length === 0) return calls;
-  // t2469: annotations are keyed by canonical url; reuse the alias map the
-  // poller keeps instead of re-canonicalising every url on every build.
-  // B9/53: one build asked for this map twice (the build and the annotate
-  // pass); when a build passes its memo the second call reuses the first map.
-  const memo = cache?.triage;
-  if (memo && memo.entries === keys.length && memo.at === state.okkinAnnotationsAt) return memo.map;
-  const aliases = freshStore().aliases;
-  for (const [key, triage] of Object.entries(base)) {
-    calls.set(key, triage.classified ? (triage.classifiedBy ?? "local") : "rules");
-    const raw = aliases?.get(key);
-    if (raw) calls.set(raw, triage.classified ? (triage.classifiedBy ?? "local") : "rules");
-  }
-  if (cache) cache.triage = { entries: keys.length, at: state.okkinAnnotationsAt, map: calls };
-  return calls;
-}
-
-/**
- * B9/53: per-build memo for derived maps. A build is one `snapshot()` call,
- * so the object lives that long; nothing survives into the next build.
- */
-export interface TrieMapMemo {
-  triage?: { entries: number; at: number | undefined; map: Map<string, Classification> };
-}
-
-/** B9/53: the memo returns the same map while the annotation object is unchanged. */
-export function triageMapForTest(
-  state: { okkinAnnotations: Record<string, unknown>; okkinAnnotationsAt?: number },
-  memo?: TrieMapMemo,
-): Map<string, Classification> {
-  return triageMap(state as unknown as Bag, memo);
-}
-
-/** Item 1: yields to the event loop every CHUNK rows (see assemble.ts). */
-const SNAPSHOT_CHUNK = 64;
 /** Item 1: one time-gated ticker for every phase, so ticks track CPU not rows. */
 const yieldToLoop = makeTicker(() => new Promise<void>((resolve) => setImmediate(resolve)));
 
 export async function snapshot(now = Date.now()): Promise<Snapshot> {
   const state = bag();
   const raw = FEEDS.flatMap((feed) => state.slots.get(feed.id)?.items ?? []);
-  // Read every mutable input before the first await: the poller can write
-  // `state` while this build is yielding, and half of one poll's annotations
-  // mixed into half of another's is exactly the kind of drift the ledger
-  // reconcile would catch one build late.
-  const annotations = state.okkinAnnotations ?? {};
-  const summaries = state.okkinSummaries ?? {};
-  const aliases = freshStore().aliases ?? new Map<string, string>();
-  const buildMemo: TrieMapMemo = {};
-  const fallback = triageMap(state, buildMemo);
   const tBuild = Date.now();
-  const built = await buildDesk(raw, state.pins, now, state.seen, undefined, fallback, yieldToLoop);
+  const built = await buildDesk(raw, state.pins, now, state.seen, undefined, { get: (id) => state.triage?.verdict(id) }, yieldToLoop);
   if (process.env.DATUM_TIMING) console.error(`    snapshot buildDesk ${Date.now() - tBuild}ms rows=${raw.length}`);
   // SPEC.md:8,35: buildDesk already capped the political rail at 100 after the
   // window filter, must-see ahead of ordinary. Take that list as-is: re-slicing
@@ -1030,36 +914,24 @@ export async function snapshot(now = Date.now()): Promise<Snapshot> {
   const feedState = feeds
     .map((feed) => `${feed.id}:${feed.ok ? 1 : 0}:${feed.error ?? "-"}:${feed.count}`)
     .join("|");
+  // A label is part of what the page shows, on the rail and in the country
+  // shells, so a changed label is a changed page.
+  const label = (event: GeoEvent): string => `${event.classification}:${event.category}`;
+  const railState = events.map((event) => `${event.id}:${event.mustSee ? 1 : 0}:${event.lat ?? ""}:${label(event)}`).join("|");
+  const depthState = depth.filter((event) => event.classification !== "rules").map((event) => `${event.id}:${label(event)}`).join("|");
   const revision = createHash("sha256")
-    .update(`${triageNow(state).message}|${events.map((event) => `${event.id}:${event.mustSee ? 1 : 0}:${event.lat ?? ""}`).join("|")}|feeds|${feedState}`)
+    .update(`${triageNow(state).message}|${railState}|depth|${depthState}|feeds|${feedState}`)
     .digest("hex")
     .slice(0, 16);
   const fetchedAt = feeds.reduce<number | null>((latest, feed) => {
     if (!feed.fetchedAt) return latest;
     return latest == null ? feed.fetchedAt : Math.max(latest, feed.fetchedAt);
   }, null);
-  // Item 1: the annotation pass was 160-230 ms of pure synchronous map; it
-  // yields like the rest of the build.
-  const annotateAll = async (list: GeoEvent[]): Promise<GeoEvent[]> => {
-    const out: GeoEvent[] = [];
-    for (let i = 0; i < list.length; i += 1) {
-      if (i % SNAPSHOT_CHUNK === 0) await yieldToLoop();
-      const event = list[i]!;
-      out.push(classifyEvent(event, annotations[event.id], summaries[event.id], aliases, fallback));
-    }
-    return out;
-  };
-
   const pending = state.synthetic ? [] : pendingLabels(state);
   const phase = state.synthetic || (!state.flight && pending.length === 0) ? "settled" : "fetching";
-  const tAnnotate = Date.now();
-  const annotatedEvents = await annotateAll(events);
-  const annotatedDepth = await annotateAll(depth);
-  const annotatedDesk = await annotateAll(built.deskOf);
-  if (process.env.DATUM_TIMING) console.error(`    snapshot annotate ${Date.now() - tAnnotate}ms events=${events.length} depth=${depth.length}`);
   return {
-    events: annotatedEvents,
-    depth: annotatedDepth,
+    events,
+    depth,
     fetchedAt,
     stale: !anyOk,
     partial: anyFail && anyOk,
@@ -1071,8 +943,7 @@ export async function snapshot(now = Date.now()): Promise<Snapshot> {
     pending,
     synthetic: state.synthetic,
     ledger: built.ledger,
-    deskOf: annotatedDesk,
-    summaries,
+    deskOf: built.deskOf,
     triage: triageNow(state),
     okkin: state.okkin
       ? {
@@ -1146,6 +1017,11 @@ function loadSeed(now: number): void {
       etag: null,
       modified: null,
     });
+  }
+  // The fixture brings its own labels, in memory: the real ledger is left alone.
+  state.triage = new TriageLedger(null);
+  for (const [story, lane, by, why] of SEED_VERDICTS) {
+    for (const item of items) if (item.url.endsWith(story)) state.triage.markDone(eventId(canonicalUrl(item.url) || item.url), now, laneAsTriage({ lane, summary: why }, by));
   }
   state.synthetic = true;
   state.gdeltFetchedAt = now;
@@ -1278,15 +1154,6 @@ function maybeTriage(state: Bag, now: number): void {
   state.okkinFlight = runTriageLane(rows, { ledger, health: state.lanes, budget: budgetOf(state), localAllowed, flush: reason !== "batch" })
     .then((run) => {
       if (run.local.ran) state.localPassAt = now;
-      const annotations = { ...state.okkinAnnotations };
-      const summaries = { ...state.okkinSummaries };
-      for (const [id, triage] of run.answers) {
-        annotations[id] = triage;
-        if (triage.summary) summaries[id] = triage.summary;
-      }
-      state.okkinAnnotations = boundRecord(annotations);
-      state.okkinAnnotationsAt = (state.okkinAnnotationsAt ?? 0) + 1;
-      state.okkinSummaries = boundRecord(summaries);
       const answered = run.sortedLocally + run.cloudAnswered;
       state.okkin = {
         ran: run.local.ran || run.cloud.ran,
@@ -1474,7 +1341,6 @@ function emptySnapshot(now: number): Snapshot {
     ledger: bag().ledger,
     deskOf: bag().deskOf,
     okkin: null,
-    summaries: bag().okkinSummaries ?? {},
   };
 }
 

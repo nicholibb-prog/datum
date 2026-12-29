@@ -31,7 +31,6 @@ async function fake(now: number, tag: string): Promise<Snapshot> {
     deskOf: [],
     ledger: { ingested: 0, shown: 0, duplicates: 0, rejected: 0, reconciled: true, byReason: {}, byReasonRowsUnlisted: 0, records: [] },
     okkin: null,
-    summaries: {},
   };
 }
 

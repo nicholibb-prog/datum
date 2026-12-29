@@ -152,7 +152,7 @@ export function parseClaudeRows(text: string, rows: LaneRow[]): Map<string, Tria
     const row = rows[Number(entry?.n) - 1];
     if (!row || byId.has(row.id) || !LANE_LABELS.includes(entry.label as OkkinLane)) continue;
     const why = typeof entry.why === "string" ? plain(entry.why, 120) : "";
-    byId.set(row.id, { ...laneAsTriage({ id: row.id, lane: entry.label as OkkinLane, summary: why }), classifiedBy: "claude" });
+    byId.set(row.id, laneAsTriage({ lane: entry.label as OkkinLane, summary: why }, "claude"));
   }
   return byId;
 }

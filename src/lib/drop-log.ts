@@ -18,7 +18,6 @@ import type { RawItem } from "@/lib/types";
 
 export type RejectReason =
   | "not_geopolitical"
-  | "classified_not_geopolitical"
   | "no_title_or_url"
   | "unparsable_date"
   | "outside_window"

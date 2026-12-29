@@ -54,6 +54,18 @@ try {
   check("clicking a card opens a shell", opened.dolls > 0, `${opened.dolls} dolls`);
   check("the open nest is in the hash", opened.hash.startsWith("#nest="), opened.hash.slice(0, 48));
 
+  // 1b. A headline a model has sorted says so, and its page gives the reason.
+  const sorted = await context.newPage();
+  await sorted.goto(`${BASE}/`, { waitUntil: "load" });
+  await sorted.waitForSelector(".card-verdict", { timeout: 30_000 }).catch(() => undefined);
+  const labels = await sorted.locator(".card-verdict").allTextContents();
+  check("sorted rows show the label and who gave it", labels.includes("Claude: Major") && labels.includes("Local model: Routine"), labels.join(", "));
+  await sorted.locator(".card", { hasText: "Claude: Major" }).first().click();
+  const sentence = sorted.getByText(/^Claude: Major\. Reason given: /);
+  await sentence.waitFor({ timeout: 5_000 }).catch(() => undefined);
+  check("the item's page gives the model's reason", (await sentence.count()) === 1, (await sentence.count()) ? await sentence.first().textContent() : "not shown");
+  await sorted.close();
+
   // 2. Reload restores the same nest.
   await page.reload({ waitUntil: "load" });
   await page.waitForSelector(".card", { timeout: 30_000 });

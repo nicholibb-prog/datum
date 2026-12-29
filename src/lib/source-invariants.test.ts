@@ -7,11 +7,10 @@ import { describe, expect, it } from "vitest";
 
 import { PROXY_MATCHER } from "@/lib/proxy-matcher";
 
-describe("cache side tables are bounded in the source (items 212/156)", () => {
-  it("the cache applies the bound to every growing table", () => {
+describe("the feed-stamp memo is bounded in the source (items 212/156)", () => {
+  it("the cache applies the bound where the memo grows", () => {
     const source = readFileSync(new URL("./cache.ts", import.meta.url), "utf8");
     expect(source).toContain("boundMap(marks)");
-    expect(source.match(/boundRecord\((annotations|summaries)\)/g)?.length).toBe(2);
   });
 });
 

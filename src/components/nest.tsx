@@ -11,6 +11,7 @@ import { formatStamp } from "@/lib/format";
 import { regionOf } from "@/lib/regions";
 import { sealFacts } from "@/lib/must-see";
 import { canonicalUrl, listedDomain } from "@/lib/url";
+import { verdictSentence } from "@/lib/verdict-label";
 import { CLASS_DEFINITION, CLASS_LABEL, type GeoEvent } from "@/lib/types";
 import { Button } from "@/components/ui/button";
 
@@ -354,6 +355,7 @@ function ShellBody({
         })}
       </p>
       {event.mustSee ? <p className="seal">Must see</p> : null}
+      <p className="doll-copy">{verdictSentence(event)}</p>
       <p className="doll-copy">{pointCopy(event)}</p>
       {event.themes.length > 0 ? (
         <p className="doll-copy">Desks: {event.themes.map((id) => deskById(id)?.name ?? id).join(", ")}</p>

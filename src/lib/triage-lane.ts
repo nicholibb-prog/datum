@@ -150,13 +150,14 @@ export function parseLaneReply(content: string, rows: LaneRow[]): Map<string, La
 }
 
 /** A lane decision as the desk's Triage shape (kept: nothing is dropped). */
-export function laneAsTriage(decision: LaneDecision): Triage {
+/** The label as the desk keeps it. "Unclear" and "repeat" say nothing about whether it is world news. */
+export function laneAsTriage(decision: Pick<LaneDecision, "lane" | "summary">, by: "claude" | "local" = "local"): Triage {
   return {
-    geo: decision.lane === "local" ? "no" : "yes",
+    geo: decision.lane === "local" ? "no" : decision.lane === "ambiguous" || decision.lane === "duplicate" ? "unknown" : "yes",
     category: decision.lane,
     countries: [],
     summary: decision.summary || decision.lane,
     classified: true,
-    classifiedBy: "local",
+    classifiedBy: by,
   };
 }

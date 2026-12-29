@@ -158,7 +158,7 @@ export async function runTriageLane(rows: LaneRow[], options: LaneOptions): Prom
   const unanswered = offered.filter((row) => !result.answers.has(row.id));
   result.keptPrivate = mode === "cloud" ? unanswered.filter((row) => holdsPrivateDetail(row.title, row.outlet)).length : 0;
   result.waiting = unanswered.length - result.keptPrivate + result.deferred;
-  for (const id of result.answers.keys()) ledger.markDone(id, now);
+  for (const [id, triage] of result.answers) ledger.markDone(id, now, triage);
   result.tookMs = Math.max(1, Date.now() - started);
   return result;
 }

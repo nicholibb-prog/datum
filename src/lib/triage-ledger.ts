@@ -11,12 +11,15 @@
  *     row is asked again.
  *
  * It is one append-only JSON-lines file: a header line with the reset time,
- * then {id, s, at, n} records. Load replays the lines into memory. A torn last
+ * then {id, s, at, n, v} records, v being the label, who gave it and why. Load replays the lines into memory. A torn last
  * line from a crash is skipped.
  */
 import { appendFileSync, existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { open, rename } from "node:fs/promises";
 import { dirname } from "node:path";
+
+import { laneAsTriage, laneOf } from "@/lib/triage-lane";
+import type { Triage } from "@/lib/types";
 
 export type TriageState = "done" | "trying" | "exhausted";
 
@@ -28,6 +31,22 @@ export interface TriageEntry {
   tries: number;
   /** Next time an "trying" row may be offered again. */
   nextAt: number;
+  /** What the model said, for a "done" row, so a restart keeps the label on the page. */
+  verdict?: Triage;
+}
+
+/** A verdict as it sits in the file: label, who gave it, why. */
+type StoredVerdict = [label: string, by: "claude" | "local", why: string];
+
+function toStored(verdict: Triage | undefined): StoredVerdict | undefined {
+  return verdict?.classifiedBy ? [verdict.category, verdict.classifiedBy, verdict.summary] : undefined;
+}
+
+function fromStored(raw: unknown): Triage | undefined {
+  if (!Array.isArray(raw)) return undefined;
+  const lane = laneOf(raw[0]);
+  if (!lane || (raw[1] !== "claude" && raw[1] !== "local")) return undefined;
+  return laneAsTriage({ lane, summary: String(raw[2] ?? "") }, raw[1]);
 }
 
 export const TRIAGE_LEDGER_VERSION = 1;
@@ -102,7 +121,7 @@ export class TriageLedger {
     }
     for (const line of lines) {
       try {
-        const rec = JSON.parse(line) as { id: string; s: TriageState | "reoffer" | "open"; at: number; n?: number; nextAt?: number };
+        const rec = JSON.parse(line) as { id: string; s: TriageState | "reoffer" | "open"; at: number; n?: number; nextAt?: number; v?: unknown };
         // "open" gives a row back (see reopenExhausted): it is as if it was never asked.
         if (rec.id && rec.s === "open") this.entries.delete(rec.id);
         // "reoffer" is what an older version wrote for a row whose call was running.
@@ -114,6 +133,7 @@ export class TriageLedger {
           at: rec.at,
           tries,
           nextAt: rec.nextAt ?? (state === "trying" ? rec.at + triageBackoffMs(tries + 1) : 0),
+          verdict: fromStored(rec.v),
         });
       } catch {
         // A torn last line from a crash is skipped; the row is asked again.
@@ -163,7 +183,7 @@ export class TriageLedger {
     return reopened;
   }
 
-  private append(rec: { id: string; s: TriageState | "open"; at: number; n: number; nextAt: number }): void {
+  private append(rec: { id: string; s: TriageState | "open"; at: number; n: number; nextAt: number; v?: StoredVerdict }): void {
     if (!this.path) {
       this.dirty = true;
       return;
@@ -181,6 +201,11 @@ export class TriageLedger {
     return this.entries.get(id);
   }
 
+  /** What a model said about this row, or undefined when none has. */
+  verdict(id: string): Triage | undefined {
+    return this.entries.get(id)?.verdict;
+  }
+
   /** A row with any non-empty answer: never offered again. */
   isDone(id: string): boolean {
     return this.entries.get(id)?.state === "done";
@@ -194,13 +219,13 @@ export class TriageLedger {
     return true;
   }
 
-  /** Records a real answer (non-empty triage); idempotent. */
-  markDone(id: string, now = Date.now()): void {
+  /** Records a real answer and the label it gave; idempotent. */
+  markDone(id: string, now = Date.now(), verdict?: Triage): void {
     const prev = this.entries.get(id);
     if (prev?.state === "done") return;
-    const entry: TriageEntry = { state: "done", at: now, tries: prev?.tries ?? 0, nextAt: 0 };
+    const entry: TriageEntry = { state: "done", at: now, tries: prev?.tries ?? 0, nextAt: 0, verdict };
     this.entries.set(id, entry);
-    this.append({ id, s: "done", at: now, n: entry.tries, nextAt: 0 });
+    this.append({ id, s: "done", at: now, n: entry.tries, nextAt: 0, v: toStored(verdict) });
   }
 
   /**
@@ -259,7 +284,7 @@ export class TriageLedger {
     try {
       const lines = [this.header()];
       for (const [id, entry] of this.entries) {
-        lines.push(JSON.stringify({ id, s: entry.state, at: entry.at, n: entry.tries, nextAt: entry.nextAt }));
+        lines.push(JSON.stringify({ id, s: entry.state, at: entry.at, n: entry.tries, nextAt: entry.nextAt, v: toStored(entry.verdict) }));
       }
       // Item 6: a partial rewrite loses answers, so write a sibling temp file,
       // fsync it, then rename over the ledger (rename is atomic on one fs).
@@ -284,7 +309,7 @@ export class TriageLedger {
     if (!this.path) return;
     const lines = [this.header()];
     for (const [id, entry] of this.entries) {
-      lines.push(JSON.stringify({ id, s: entry.state, at: entry.at, n: entry.tries, nextAt: entry.nextAt }));
+      lines.push(JSON.stringify({ id, s: entry.state, at: entry.at, n: entry.tries, nextAt: entry.nextAt, v: toStored(entry.verdict) }));
     }
     const tmp = `${this.path}.tmp`;
     writeFileSync(tmp, lines.join("\n") + "\n");

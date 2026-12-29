@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import { buildDesk } from "@/lib/assemble";
 import { eventId } from "@/lib/drop-log";
-import type { Classification, RawItem } from "@/lib/types";
+import type { RawItem, Triage } from "@/lib/types";
 
 const NOW = Date.parse("2026-11-15T18:00:00Z");
 
@@ -26,7 +26,7 @@ function raw(title: string, url: string, triage?: RawItem["triage"]): RawItem {
 }
 
 describe("no drops", () => {
-  it("keeps a model verdict (DeepSeek or Okkin) even when the model says geo=no", async () => {
+  it("keeps a model verdict (Claude or the local model) even when the model says geo=no", async () => {
     const items = [
       raw("Minister reached at home after the leak", "https://example.org/private-1", {
         geo: "no",
@@ -43,9 +43,8 @@ describe("no drops", () => {
         classified: true,
       }),
     ];
-    // annotations: id -> classification, the desk key is the sha256 of the URL.
-    const annotations = new Map<string, Classification>();
-    for (const item of items) annotations.set(eventId(item.url), "local");
+    const annotations = new Map<string, Triage>();
+    for (const item of items) annotations.set(eventId(item.url), item.triage!);
     const desk = await buildDesk(items, [], NOW, undefined, undefined, annotations);
     const titles = desk.deskOf.map((event) => event.title);
     expect(titles).toContain("Minister reached at home after the leak");
@@ -57,7 +56,9 @@ describe("no drops", () => {
     // Every row accounted for: shown + duplicates + rejected = ingested.
     expect(desk.ledger.reconciled).toBe(true);
     expect(desk.ledger.ingested).toBe(2);
-    expect(desk.ledger.rejected).toBe(2);
+    // The word rules place the budget vote; they cannot place the minister. The
+    // model's "no" changes neither.
+    expect(desk.ledger.rejected).toBe(1);
   });
 
   it("still rejects a rule-only verdict that says geo=no (legacy path)", async () => {

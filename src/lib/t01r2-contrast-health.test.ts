@@ -121,7 +121,6 @@ function snapshot(now: number): Snapshot {
       records: [],
     },
     okkin: null,
-    summaries: {},
   };
 }
 

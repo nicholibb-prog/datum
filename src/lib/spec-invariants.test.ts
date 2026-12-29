@@ -146,10 +146,8 @@ describe("seal gate (SPEC.md:24-26)", () => {
       summary: "procurement report",
       classified: true,
     };
-    // The poller keys annotations by event id; buildDesk honours item.triage
-    // only when the annotation map names that id (assemble.ts:70-76).
-    const annotations = new Map([[eventId(canonicalUrl(item.url) || item.url), "local" as const]]);
-    const desk = await buildDesk([{ ...item, triage }], [], NOW, undefined, undefined, annotations);
+    const annotations = new Map([[eventId(canonicalUrl(item.url) || item.url), triage]]);
+    const desk = await buildDesk([item], [], NOW, undefined, undefined, annotations);
     const event = desk.rail.find((candidate) => candidate.title === item.title);
     // It is on the rail (a classifier "yes" is an anchor), but it must not
     // carry the seal: the seal needs a title rule plus official/two-domain/

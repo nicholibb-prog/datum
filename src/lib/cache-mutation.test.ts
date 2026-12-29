@@ -7,13 +7,11 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import {
   boundMap,
-  boundRecord,
   feedHealthOk,
   FULL_BATCH_GAP_MS,
   feedPollChanges,
   ledgerLine,
   ledgerNow,
-  pruneRecord,
   pruneSet,
   pruneSideTables,
   readPageSnapshot,
@@ -22,7 +20,6 @@ import {
   testRefreshDue,
   testRefreshFeed,
   triageLedgerPath,
-  triageMapForTest,
   passReason,
   rowsToAsk,
   triagePaused,
@@ -33,7 +30,6 @@ import { resetDesk } from "@/lib/desk-store";
 import { FEEDS, GDELT_INDEX } from "@/lib/feeds";
 import { freshStore } from "@/lib/freshness-store";
 import { METRICS_WINDOW_MS } from "@/lib/log-line";
-import type { Triage } from "@/lib/types";
 import { LaneHealth } from "@/lib/lane-health";
 import { BudgetGuard } from "@/lib/triage-budget";
 import { TriageLedger } from "@/lib/triage-ledger";
@@ -44,8 +40,6 @@ interface TestBag {
   hosts: Map<string, unknown>;
   inflight: Set<string>;
   deskOf: unknown[];
-  okkinAnnotations: Record<string, unknown>;
-  okkinSummaries: Record<string, string>;
   pins: { url: string }[];
   gdeltSeen: Set<string>;
   gdeltFile: string | null;
@@ -58,7 +52,6 @@ interface TestBag {
   triage: TriageLedger;
   okkin: unknown;
   okkinFlight: Promise<void> | null;
-  okkinAnnotationsAt: number;
   pollChanges: Map<string, { added: number; removed: number }>;
   ledger: unknown;
 }
@@ -118,8 +111,6 @@ describe("cache: side-table pruning", () => {
   it("prunes every side table to the ids the desk still holds", () => {
     const bag = state();
     bag.deskOf = [{ id: "ev1", url: "https://e.org/ev1", sources: [{ url: "https://e.org/src1" }] }];
-    bag.okkinAnnotations = { ev1: {}, "https://e.org/ev1": {}, "https://e.org/src1": {}, gone: {} };
-    bag.okkinSummaries = { ev1: "s", gone: "x" };
     bag.gdeltSeen = new Set(["a", "b", "c", "d", "e"]);
     freshStore().aliases = new Map([
       ["https://e.org/ev1", "https://raw.test/1"],
@@ -128,11 +119,8 @@ describe("cache: side-table pruning", () => {
     ]);
 
     const removed = pruneSideTables();
-    // annotations and summaries each drop "gone" (2), and one alias is history
-    // (1). The gdelt prune is not added to the count.
-    expect(removed).toBe(3);
-    expect(bag.okkinAnnotations).toEqual({ ev1: {}, "https://e.org/ev1": {}, "https://e.org/src1": {} });
-    expect(bag.okkinSummaries).toEqual({ ev1: "s" });
+    // One alias is history. The gdelt prune is not added to the count.
+    expect(removed).toBe(1);
     expect([...bag.gdeltSeen]).toEqual(["d", "e"]);
     expect([...freshStore().aliases!.keys()]).toEqual(["https://e.org/ev1", "https://gone.test/canon2"]);
   });
@@ -140,31 +128,21 @@ describe("cache: side-table pruning", () => {
   it("keeps a small gdelt set and works without an alias map", () => {
     const bag = state();
     bag.deskOf = [];
-    bag.okkinAnnotations = { gone: 1 };
-    bag.okkinSummaries = {};
     bag.gdeltSeen = new Set(["only"]);
-    expect(pruneSideTables()).toBe(1);
+    expect(pruneSideTables()).toBe(0);
     expect([...bag.gdeltSeen]).toEqual(["only"]);
   });
 
   it("does nothing when every side table is empty", () => {
     const bag = state();
     bag.deskOf = [];
-    bag.okkinAnnotations = {};
-    bag.okkinSummaries = {};
     bag.gdeltSeen = new Set();
     expect(pruneSideTables()).toBe(0);
   });
 
-  it("prunes records and sets without touching kept keys", () => {
-    expect(pruneRecord({}, new Set())).toBe(0);
-    const record = { a: 1 };
-    expect(pruneRecord(record, new Set(["a"]))).toBe(0);
-    expect(record).toEqual({ a: 1 });
+  it("prunes sets without touching kept keys", () => {
     const set = new Set(["a"]);
     expect(pruneSet(set, new Set(["a"]))).toBe(0);
-    const bounded = { a: 1, b: 2 };
-    expect(boundRecord(bounded, 10)).toBe(bounded);
     const map = new Map([["a", 1]]);
     boundMap(map, 10);
     expect([...map.keys()]).toEqual(["a"]);
@@ -233,35 +211,6 @@ describe("cache: feed health boundary", () => {
     const fast = { intervalMs: MIN };
     expect(feedHealthOk({ fetchedAt: now - 15 * MIN + 1, error: "429" }, fast, now)).toBe(true);
     expect(feedHealthOk({ fetchedAt: now - 15 * MIN, error: "429" }, fast, now)).toBe(false);
-  });
-});
-
-describe("cache: triage map memo", () => {
-  const triage = { geo: "yes", category: "conflict", countries: ["UKR"], summary: "s", classified: true } as Triage;
-  const rule = { ...triage, classified: false };
-
-  it("returns no calls without annotations", () => {
-    expect(triageMapForTest({ okkinAnnotations: {} }).size).toBe(0);
-  });
-
-  it("maps annotated keys and their raw aliases", () => {
-    freshStore().aliases = new Map([["https://canon.test/a", "https://raw.test/a"]]);
-    const map = triageMapForTest({ okkinAnnotations: { "https://canon.test/a": triage, "https://canon.test/b": rule } });
-    expect(map.get("https://canon.test/a")).toBe("local");
-    expect(map.get("https://raw.test/a")).toBe("local");
-    expect(map.get("https://canon.test/b")).toBe("rules");
-  });
-
-  it("reuses the memo while the annotation object is unchanged", () => {
-    const memo: { triage?: { entries: number; at: number | undefined; map: Map<string, string> } } = {};
-    const bag = { okkinAnnotations: { a: triage }, okkinAnnotationsAt: 1 };
-    const first = triageMapForTest(bag, memo as never);
-    const second = triageMapForTest(bag, memo as never);
-    expect(second).toBe(first);
-    expect(memo.triage?.entries).toBe(1);
-    // A changed annotation stamp invalidates the memo.
-    const third = triageMapForTest({ okkinAnnotations: { a: triage }, okkinAnnotationsAt: 2 }, memo as never);
-    expect(third).not.toBe(first);
   });
 });
 
@@ -626,7 +575,7 @@ describe("cache: GDELT intake", () => {
 });
 
 describe("cache: cheap pass wiring", () => {
-  it("runs the local lane, stores the answers, prunes history and publishes", async () => {
+  it("runs the local lane, stores the answers and publishes", async () => {
     process.env.TRIAGE_PRIMARY_LANE = "okkin";
     process.env.OKKIN_RAM_LIMIT_PCT = "100";
     process.env.OKKIN_COOLDOWN_MS = "0";
@@ -634,7 +583,6 @@ describe("cache: cheap pass wiring", () => {
     const bag = state();
     bag.triage = new TriageLedger(null);
     bag.deskOf = [{ id: "p1", url: "https://e.org/p1", title: "Minister called at +1 555 010 9999", outlet: "Wire", category: "other", seenAt: new Date(now).toISOString(), sources: [] }];
-    bag.okkinAnnotations = { gone: { geo: "yes", category: "war", countries: [], summary: "old", classified: true } };
     const doFetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input);
       if (url.endsWith("/api/tags")) {
@@ -656,13 +604,10 @@ describe("cache: cheap pass wiring", () => {
     const flight = bag.okkinFlight;
     expect(flight).toBeTruthy();
     await flight;
-    expect(bag.okkinAnnotations.p1).toBeDefined();
-    expect(bag.okkinAnnotations.gone).toBeUndefined();
-    expect(bag.okkinAnnotationsAt).toBeGreaterThanOrEqual(1);
+    expect(bag.triage.verdict("p1")).toMatchObject({ category: "other", classifiedBy: "local" });
     expect(bag.okkin).toMatchObject({ ran: true, classified: 1, unclassified: 0 });
     const lines = error.mock.calls.map((call) => String(call[0]));
     expect(lines.some((line) => line.startsWith("datum triage pass"))).toBe(true);
-    expect(lines.some((line) => line.includes("side tables pruned 1 entries"))).toBe(true);
   });
 
 });

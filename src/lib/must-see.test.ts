@@ -4,7 +4,7 @@ import { reasonsFromTitle, sealFacts } from "@/lib/must-see";
 import { assemble, buildDesk } from "@/lib/assemble";
 import { eventId } from "@/lib/drop-log";
 import { canonicalUrl } from "@/lib/url";
-import type { Classification, RawItem } from "@/lib/types";
+import type { RawItem } from "@/lib/types";
 
 const NOW = Date.parse("2026-11-02T22:00:00.000Z");
 
@@ -105,7 +105,7 @@ describe("material rules", () => {
       classified: true,
     };
     const withVerdict = (raw: RawItem) =>
-      buildDesk([raw], [], NOW, undefined, undefined, new Map<string, Classification>([[eventId(canonicalUrl(raw.url) ?? raw.url), "local"]]));
+      buildDesk([raw], [], NOW, undefined, undefined, new Map([[eventId(canonicalUrl(raw.url) ?? raw.url), triage]]));
 
     // Material rule + a model "yes", but no official source, no second listed
     // domain and no dataset alert: SPEC.md:26-35 says no seal. The verdict is
