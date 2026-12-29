@@ -626,7 +626,7 @@ async function locate(raw: RawItem[], pins: PlacePin[], tick?: Tick): Promise<Pe
       reasons.size > 0 && !bareCasualty && (row.item.datasetAlert || corroborated || (official && placeOrDesk));
     const id = hashIdCached(row.item.canonical);
     const triage = row.item.triage;
-    const classification: Classification = triage ? (triage.classified ? "okkin" : "rules") : "unclassified";
+    const classification: Classification = triage ? (triage.classified ? (triage.classifiedBy ?? "local") : "rules") : "unclassified";
     events.push({
       id,
       title: row.item.title,

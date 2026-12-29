@@ -148,7 +148,7 @@ describe("seal gate (SPEC.md:24-26)", () => {
     };
     // The poller keys annotations by event id; buildDesk honours item.triage
     // only when the annotation map names that id (assemble.ts:70-76).
-    const annotations = new Map([[eventId(canonicalUrl(item.url) || item.url), "okkin" as const]]);
+    const annotations = new Map([[eventId(canonicalUrl(item.url) || item.url), "local" as const]]);
     const desk = await buildDesk([{ ...item, triage }], [], NOW, undefined, undefined, annotations);
     const event = desk.rail.find((candidate) => candidate.title === item.title);
     // It is on the rail (a classifier "yes" is an anchor), but it must not
@@ -164,6 +164,6 @@ describe("events path (SPEC.md:30,36)", () => {
   it("the /api/events route imports no model or triage module", () => {
     const source = readFileSync(new URL("../app/api/events/route.ts", import.meta.url), "utf8");
     expect(source).toMatch(/readSnapshot/);
-    expect(source).not.toMatch(/from "@\/lib\/(okkin|split|split-calls|deepseek|deepseek-batch|triage)/);
+    expect(source).not.toMatch(/from "@\/lib\/(okkin|claude-lane|triage)/);
   });
 });

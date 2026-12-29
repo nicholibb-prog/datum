@@ -19,6 +19,6 @@ describe("GET /api/triage/status", () => {
     // just-restarted process does not read as a stalled lane.
     const scheduler = body.scheduler as Record<string, unknown>;
     expect("lastPass" in scheduler).toBe(true);
-    expect(typeof scheduler.due).toBe("boolean");
+    expect([null, "batch", "interval", "recovered"]).toContain(scheduler.due);
   });
 });

@@ -1,25 +1,14 @@
 /**
- * t2548: every tunable of the cheap triage lane, read from the environment
- * with the brief's defaults. The brief is the source of truth:
- *
- *   pass interval   every 15 min, configurable, and never slower than 20 min
- *                   freshness (TRIAGE_PASS_INTERVAL_MS, default 900000);
- *   Okkin lane      ALL new rows, free local Ollama, small batches, cool-down
- *                   between batches (OKKIN_BATCH_SIZE 6, OKKIN_COOLDOWN_MS 20s,
- *                   OKKIN_NUM_CTX 2048, OKKIN_KEEP_ALIVE 60s);
- *   RAM gate        skip the Okkin lane above OKKIN_RAM_LIMIT_PCT (70%);
- *   DeepSeek lane   only rows Okkin marks escalate/important/ambiguous, many
- *                   per call (DEEPSEEK_BATCH_SIZE 25, one call in flight);
- *   budget          hard per-MT-day cap DEEPSEEK_DAILY_BUDGET_USD (0.10);
- *   ledger          rows kept TRIAGE_LEDGER_MAX_DAYS (30) of days / an entry
- *                   cap, and a kept row is never asked again.
+ * Every setting of the two model lanes, read from the environment with its
+ * default. README.md lists them all; settings.test.ts keeps that list complete.
  */
 type Env = Record<string, string | undefined>;
 
 /**
- * t2799u/t2800u: triage is a cheap, spread-out job, not a 24/7 loop. One bounded
- * cloud (DeepSeek via Jev) pass every 2 hours; the interval may be tuned from
- * 45 s to 3 h with DATUM_TRIAGE_INTERVAL_MS (or the older TRIAGE_PASS_INTERVAL_MS).
+ * The longest a headline waits for a pass: 2 hours, or 45 s to 3 h with
+ * DATUM_TRIAGE_INTERVAL_MS (or the older TRIAGE_PASS_INTERVAL_MS). Claude is
+ * asked sooner when a full batch is waiting; the local model never is, so the
+ * graphics card stays cool.
  */
 export const TRIAGE_PASS_INTERVAL_DEFAULT_MS = 2 * 3_600_000;
 /** Anything past this is clamped (1-3 h is fine, all day is not). */
@@ -33,8 +22,9 @@ export const OKKIN_NUM_CTX_DEFAULT = 2048;
 export const OKKIN_NUM_PREDICT_DEFAULT = 512;
 export const OKKIN_KEEP_ALIVE_DEFAULT = "20s";
 
-export const DEEPSEEK_DAILY_BUDGET_USD_DEFAULT = 0.1;
-export const DEEPSEEK_BATCH_SIZE_DEFAULT = 25;
+export const CLAUDE_MODEL_DEFAULT = "claude-haiku-5-5";
+export const CLAUDE_DAILY_BUDGET_USD_DEFAULT = 0.1;
+export const CLAUDE_BATCH_SIZE_DEFAULT = 25;
 
 export const TRIAGE_LEDGER_MAX_DAYS_DEFAULT = 30;
 export const TRIAGE_LEDGER_MAX_ENTRIES_DEFAULT = 20_000;
@@ -69,14 +59,26 @@ export function triagePassMaxRows(env: Env = process.env): number {
   return Math.floor(num(env.DATUM_TRIAGE_MAX_ROWS, 300, 1, 5_000));
 }
 
-/** Cloud (DeepSeek via Jev) is the primary lane; TRIAGE_PRIMARY_LANE=okkin makes local primary. */
-export function triagePrimaryLane(env: Env = process.env): "deepseek" | "okkin" {
-  return (env.TRIAGE_PRIMARY_LANE ?? "").trim().toLowerCase() === "okkin" ? "okkin" : "deepseek";
+const isOff = (raw: string | undefined): boolean => ["off", "0", "false", "no"].includes((raw ?? "").trim().toLowerCase());
+
+/**
+ * Why Claude is not used, or null when it is. It needs a key and nothing else;
+ * TRIAGE_CLOUD_LANE=off turns it off without removing the key.
+ */
+export function claudeOff(env: Env = process.env): "no-key" | "switched-off" | null {
+  if (isOff(env.TRIAGE_CLOUD_LANE) || isOff(env.ENSEMBLE_TRIAGE)) return "switched-off";
+  return (env.ANTHROPIC_API_KEY ?? "").trim() === "" ? "no-key" : null;
 }
 
-/** Local Okkin may take over automatically when the cloud lane fails (default on). */
+/** Claude does the sorting when it is set up; TRIAGE_PRIMARY_LANE=okkin gives the work to the local model. */
+export function triagePrimaryLane(env: Env = process.env): "claude" | "okkin" {
+  if (["okkin", "local"].includes((env.TRIAGE_PRIMARY_LANE ?? "").trim().toLowerCase())) return "okkin";
+  return claudeOff(env) ? "okkin" : "claude";
+}
+
+/** Local Okkin may take over automatically when Claude is down or its budget is spent (default on). */
 export function okkinFallbackOn(env: Env = process.env): boolean {
-  return !["off", "0", "false", "no"].includes((env.TRIAGE_OKKIN_FALLBACK ?? "").trim().toLowerCase());
+  return !isOff(env.TRIAGE_OKKIN_FALLBACK);
 }
 
 export function okkinRamLimitPct(env: Env = process.env): number {
@@ -117,13 +119,41 @@ export function geoBatchTimeoutMs(rows: number, env: Env = process.env): number 
   return Math.max(60_000, Math.min(300_000, fixed + perRow * Math.max(1, rows)));
 }
 
-/** Hard daily DeepSeek cap, USD per Mountain Time calendar day. */
-export function deepseekDailyBudgetUsd(env: Env = process.env): number {
-  return num(env.DEEPSEEK_DAILY_BUDGET_USD, DEEPSEEK_DAILY_BUDGET_USD_DEFAULT, 0, 5);
+/**
+ * Settings from the DeepSeek days that still count under their new name. They
+ * go away in the next release; until then the desk says so once at start.
+ */
+export const OLD_NAMES = {
+  DEEPSEEK_DAILY_BUDGET_USD: "CLAUDE_DAILY_BUDGET_USD",
+  DEEPSEEK_BATCH_SIZE: "CLAUDE_BATCH_SIZE",
+  CREW_MODEL: "CLAUDE_TRIAGE_MODEL",
+  ENSEMBLE_TRIAGE: "TRIAGE_CLOUD_LANE",
+} as const;
+
+export function oldNamesInUse(env: Env = process.env): string[] {
+  return Object.entries(OLD_NAMES)
+    .filter(([old, name]) => (env[old] ?? "").trim() !== "" && (env[name] ?? "").trim() === "")
+    .map(([old, name]) => `${old} is now called ${name}`);
 }
 
-export function deepseekLaneBatchSize(env: Env = process.env): number {
-  return Math.floor(num(env.DEEPSEEK_BATCH_SIZE, DEEPSEEK_BATCH_SIZE_DEFAULT, 1, 50));
+const either = (value: string | undefined, old: string | undefined): string | undefined => ((value ?? "").trim() !== "" ? value : old);
+
+/** The model id. An old CREW_MODEL counts only if it names a Claude model. */
+export function claudeModel(env: Env = process.env): string {
+  const own = (env.CLAUDE_TRIAGE_MODEL ?? "").trim();
+  if (own) return own;
+  const old = (env.CREW_MODEL ?? "").trim();
+  return old.startsWith("claude-") ? old : CLAUDE_MODEL_DEFAULT;
+}
+
+/** The most Claude may cost per day (midnight to midnight, US Mountain Time). */
+export function claudeDailyBudgetUsd(env: Env = process.env): number {
+  return num(either(env.CLAUDE_DAILY_BUDGET_USD, env.DEEPSEEK_DAILY_BUDGET_USD), CLAUDE_DAILY_BUDGET_USD_DEFAULT, 0, 5);
+}
+
+/** Headlines per call. A call waits until it is full or the pass interval is up. */
+export function claudeBatchSize(env: Env = process.env): number {
+  return Math.floor(num(either(env.CLAUDE_BATCH_SIZE, env.DEEPSEEK_BATCH_SIZE), CLAUDE_BATCH_SIZE_DEFAULT, 1, 50));
 }
 
 export function ledgerMaxDays(env: Env = process.env): number {
@@ -134,24 +164,18 @@ export function ledgerMaxEntries(env: Env = process.env): number {
   return Math.floor(num(env.TRIAGE_LEDGER_MAX_ENTRIES, TRIAGE_LEDGER_MAX_ENTRIES_DEFAULT, 100, 200_000));
 }
 
-/** Pricing the budget guard uses when crew-lite reports no estimate. */
+/** USD per million tokens, used to turn real usage into money. */
 export interface PriceSheet {
-  /** USD per 1M prompt tokens (DeepSeek Flash list price). */
   inputPerM: number;
-  /** USD per 1M completion tokens. */
   outputPerM: number;
 }
 
-export const DEEPSEEK_FLASH_PRICE: PriceSheet = { inputPerM: 0.28, outputPerM: 0.42 };
+/** Claude Haiku 5.5 list price. Change both when you change the model. */
+export const CLAUDE_HAIKU_PRICE: PriceSheet = { inputPerM: 0.1, outputPerM: 0.5 };
 
-/** Volume the spend estimate uses: 1,181 new rows/hour (measured 2026-11-21 MT). */
-export const MEASURED_ITEMS_PER_HOUR = 1_181;
-/** Share of rows a geopolitical desk marks escalate/important/ambiguous. */
-export const ASSUMED_ESCALATE_SHARE = 0.1;
-
-export function priceSheet(env: Env = process.env): PriceSheet {
+export function claudePrice(env: Env = process.env): PriceSheet {
   return {
-    inputPerM: num(env.DEEPSEEK_INPUT_USD_PER_M, DEEPSEEK_FLASH_PRICE.inputPerM, 0, 100),
-    outputPerM: num(env.DEEPSEEK_OUTPUT_USD_PER_M, DEEPSEEK_FLASH_PRICE.outputPerM, 0, 100),
+    inputPerM: num(env.CLAUDE_INPUT_USD_PER_M, CLAUDE_HAIKU_PRICE.inputPerM, 0, 100),
+    outputPerM: num(env.CLAUDE_OUTPUT_USD_PER_M, CLAUDE_HAIKU_PRICE.outputPerM, 0, 500),
   };
 }

@@ -5,20 +5,22 @@
 import type { LaneFailure, LaneHealth, LaneName } from "@/lib/lane-health";
 
 const CLOUD: Record<LaneFailure["kind"], string> = {
-  billing: "The cloud model is out of credit",
-  auth: "The cloud model refused the key",
-  rejected: "The cloud model refused the request",
-  rate: "The cloud model has hit its rate limit",
-  overloaded: "The cloud model is overloaded",
-  timeout: "The cloud model took too long to answer",
-  unreachable: "The cloud model cannot be reached",
-  "no-model": "The cloud model name is not known",
-  memory: "The cloud model is resting",
-  "bad-reply": "The cloud model sent an answer the desk cannot read",
+  billing: "Claude is out of credit",
+  "spend-limit": "Claude has reached the spend limit set on the account",
+  auth: "Claude refused the API key",
+  rejected: "Claude refused the request",
+  rate: "Claude is limiting how often the desk may ask",
+  overloaded: "Claude is overloaded",
+  timeout: "Claude took too long to answer",
+  unreachable: "Claude cannot be reached",
+  "no-model": "Claude does not know the model name in CLAUDE_TRIAGE_MODEL",
+  memory: "Claude is resting",
+  "bad-reply": "Claude sent answers the desk cannot read",
 };
 
 const LOCAL: Record<LaneFailure["kind"], string> = {
   billing: "Local model is off",
+  "spend-limit": "Local model is off",
   auth: "Local model is off",
   rejected: "Local model refused the request",
   rate: "Local model is busy",
@@ -63,6 +65,9 @@ export interface TriageViewInput {
   /** Seeded fixture: no model is ever asked. */
   synthetic: boolean;
   budgetSpent: boolean;
+  budgetUsd: number;
+  /** Why Claude is not used at all, or null when it is set up. */
+  claudeOff: "no-key" | "switched-off" | null;
 }
 
 /** Added to every trouble line, because the first question is "did I lose anything?" */
@@ -75,10 +80,19 @@ export function triageView(input: TriageViewInput): TriageView {
   if (input.paused) return done("paused", "Sorting by model is paused. New headlines keep their word-rule labels.");
   const first = lanes.find((lane) => lane.id === input.primary)!;
   const other = lanes.find((lane) => lane.id !== input.primary)!;
-  if (first.state === "off") return done("off", first.message + ". New headlines keep their word-rule labels.");
+  // Nothing was ever set up: that is a choice, not a fault.
+  const local = input.health.get("local");
+  if (input.claudeOff && first.id === "local" && !local.lastOkAt && (local.failure?.kind === "unreachable" || local.failure?.kind === "no-model")) {
+    return done("off", `No model is set up: ${lowerFirst(lanes[0]!.message)}, and Ollama ${local.failure.kind === "no-model" ? "has no model" : "is not running"}. Headlines are labelled by word rules.`);
+  }
   if (first.state !== "down") return done("ok", first.message + ".");
   const helped = input.primary === "cloud" && input.fallback && other.state === "ok";
   return done("down", `${first.message}. ${helped ? "The local model is filling in." : RULES_STAY}`);
+}
+
+/** "Claude is off" stays as it is; "The ..." loses its capital in the middle of a sentence. */
+function lowerFirst(text: string): string {
+  return text.startsWith("Claude") ? text : text[0]!.toLowerCase() + text.slice(1);
 }
 
 function downView(id: LaneName, health: LaneHealth): LaneView | null {
@@ -89,11 +103,13 @@ function downView(id: LaneName, health: LaneHealth): LaneView | null {
 
 function cloudView(input: TriageViewInput): LaneView {
   const view = (state: LaneView["state"], message: string): LaneView => ({ id: "cloud", state, message, since: null, retryAt: null });
-  if (input.primary !== "cloud") return view("off", "The cloud model is not in use");
+  if (input.claudeOff === "no-key") return view("off", "Claude is off: no API key is set");
+  if (input.claudeOff === "switched-off") return view("off", "Claude is off: TRIAGE_CLOUD_LANE is set to off");
+  if (input.primary !== "cloud") return view("off", "Claude is not in use: the local model is set to do the sorting");
   const down = downView("cloud", input.health);
   if (down) return down;
-  if (input.budgetSpent) return view("down", "Today's cloud budget is used up, so sorting resumes tomorrow");
-  return view("ok", input.health.get("cloud").lastOkAt ? "The cloud model is sorting headlines" : "The cloud model is ready");
+  if (input.budgetSpent) return view("down", `Today's Claude budget of $${input.budgetUsd.toFixed(2)} is used up, so sorting resumes tomorrow`);
+  return view("ok", input.health.get("cloud").lastOkAt ? "Claude is sorting headlines" : "Claude is ready");
 }
 
 function localView(input: TriageViewInput): LaneView {

@@ -1,7 +1,6 @@
 import { describe, expect, it } from "vitest";
 
 import { buildDesk, resetPermanent } from "@/lib/assemble";
-import { classifyBulk } from "@/lib/okkin";
 import { FEEDS } from "@/lib/feeds";
 import type { RawItem } from "@/lib/types";
 
@@ -141,22 +140,6 @@ describe("drop ledger: ingest = shown + duplicate + rejected(reason)", () => {
     expectBalanced(desk.ledger, raw.length);
     expect(desk.ledger.shown).toBe(1);
     expect(desk.ledger.duplicates).toBe(1);
-  });
-
-  it("still balances when Okkin is down, and marks items unclassified", async () => {
-    const down = (async () => {
-      throw new Error("connection refused");
-    }) as unknown as typeof fetch;
-    const batch = fixture().map((item, index) => ({ id: `i${index}`, title: item.title, outlet: item.outlet }));
-    const result = await classifyBulk(batch, {}, down, 2);
-    expect(result.ran).toBe(false);
-    expect(result.classified).toBe(0);
-    expect(result.unclassified).toBe(batch.length);
-    expect(result.error).toMatch(/Okkin is down/);
-    resetPermanent();
-    const desk = await buildDesk(fixture(), [], NOW);
-    expect(desk.ledger.reconciled).toBe(true);
-    expect(desk.ledger.shown).toBeGreaterThan(0);
   });
 
   it("keeps the full source list unique with the widened registry", async () => {

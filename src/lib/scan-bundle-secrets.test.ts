@@ -9,7 +9,7 @@ const SCRIPT = "scripts/scan-bundle-secrets.mjs";
 function run(dist: string) {
   const result = spawnSync(process.execPath, [SCRIPT, dist], {
     encoding: "utf8",
-    env: { ...process.env, DASH_TOKEN: "", SESSION_SECRET: "", DEEPSEEK_API_KEY: "" },
+    env: { ...process.env, DASH_TOKEN: "", SESSION_SECRET: "", ANTHROPIC_API_KEY: "" },
   });
   return { code: result.status, body: result.stdout, err: result.stderr };
 }
@@ -40,7 +40,7 @@ describe("bundle secret scan (G17)", () => {
   it("fails on every secret name and shape", () => {
     const cases = [
       "const t = process.env.DASH_TOKEN",
-      "DEEPSEEK_API_KEY",
+      "ANTHROPIC_API_KEY",
       "SESSION_SECRET",
       'fetch("/x", { headers: { authorization: "Bearer abc123" } })',
       'const k = "sk-abcdefghijklmnopqrstuvwx"',

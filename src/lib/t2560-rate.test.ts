@@ -27,10 +27,10 @@ describe("B7/148 items per minute", () => {
       deferred: 508,
       keptPrivate: 0,
       answers: new Map(),
-      mode: "cloud+okkin-fallback",
+      mode: "cloud+local",
       tookMs: 9_000,
     } satisfies LaneResult);
-    expect(line).toContain('cloud-down="The cloud model is out of credit"');
+    expect(line).toContain('cloud-down="Claude is out of credit"');
     expect(line).not.toContain("local-down");
     expect(line).toContain("spent=0.0417/0.10");
   });

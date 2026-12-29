@@ -17,7 +17,7 @@ import { join, relative } from "node:path";
 
 const PATTERNS = [
   { id: "DASH_TOKEN", re: /DASH_TOKEN/g },
-  { id: "DEEPSEEK", re: /DEEPSEEK/gi },
+  { id: "ANTHROPIC_API_KEY", re: /ANTHROPIC_API_KEY/g },
   { id: "SESSION_SECRET", re: /SESSION_SECRET/g },
   // A key shape, not the bare prefix: minified Tailwind CSS contains
   // `mask-composite`, which matched a bare `sk-` 18 times and taught us
@@ -25,7 +25,7 @@ const PATTERNS = [
   { id: "sk-", re: /sk-[A-Za-z0-9_-]{20,}/g },
   { id: "Bearer ", re: /Bearer /g },
   // A value that is present in the environment must not appear either.
-  ...["DASH_TOKEN", "SESSION_SECRET", "DEEPSEEK_API_KEY"].flatMap((name) => {
+  ...["DASH_TOKEN", "SESSION_SECRET", "ANTHROPIC_API_KEY"].flatMap((name) => {
     const value = (process.env[name] ?? "").trim();
     return value.length >= 8
       ? [{ id: `value:${name}`, re: new RegExp(value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "g") }]

@@ -390,7 +390,7 @@ describe("seal badge", () => {
   it("does not seal a row whose only input is a triage geo: yes", async () => {
     const base = await seedSnapshot([QUIET_ROW]);
     const events = base.events.map((event) =>
-      QUIET_ROW.title === event.title ? { ...event, geo: "yes" as const, classification: "deepseek" as const } : event,
+      QUIET_ROW.title === event.title ? { ...event, geo: "yes" as const, classification: "claude" as const } : event,
     );
     stubFetch();
     await mountDashboard({ events, depth: events, deskOf: events });

@@ -442,7 +442,7 @@ describe("prepareLedger: DATUM_TIMING", () => {
 
 function annotationsFor(items: RawItem[]): Map<string, Classification> {
   const map = new Map<string, Classification>();
-  for (const item of items) map.set(eventId(canonicalCached(item.url)), "okkin");
+  for (const item of items) map.set(eventId(canonicalCached(item.url)), "local");
   return map;
 }
 
@@ -828,7 +828,7 @@ describe("buildDesk: onRail lanes", () => {
     ];
     const desk = await buildDesk(items, [], NOW, undefined, undefined, annotationsFor(items));
     expect(desk.rail).toHaveLength(1);
-    expect(desk.rail[0]!.classification).toBe("okkin");
+    expect(desk.rail[0]!.classification).toBe("local");
   });
 
   it("keeps a row with a named desk even when the classifier says no", async () => {
@@ -992,7 +992,7 @@ describe("buildDesk: corroboration and the seal gate", () => {
       }),
     ];
     const okkin = await buildDesk(okkinItems, [], NOW, undefined, undefined, annotationsFor(okkinItems));
-    expect(okkin.rail[0]!.classification).toBe("okkin");
+    expect(okkin.rail[0]!.classification).toBe("local");
     const ruleItems = [
       row({
         title: "Parliament approves the 2027 budget in Ukraine",

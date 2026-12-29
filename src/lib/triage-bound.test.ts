@@ -1,9 +1,6 @@
 /**
- * t2548: ledger bound + the spend estimate, both pinned by tests:
- *
- *   - the ledger keeps rows for TRIAGE_LEDGER_MAX_DAYS (30) and at most
- *     TRIAGE_LEDGER_MAX_ENTRIES (20,000); a row it keeps is never re-asked;
- *   - at the measured volume the cheap lane spends far under $0.10 a day.
+ * The ledger keeps rows for TRIAGE_LEDGER_MAX_DAYS (30) and at most
+ * TRIAGE_LEDGER_MAX_ENTRIES (20,000). A row it keeps is never asked again.
  */
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -11,13 +8,7 @@ import { join } from "node:path";
 
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
-import { estimateSpend } from "@/lib/triage-estimate";
 import {
-  ASSUMED_ESCALATE_SHARE,
-  DEEPSEEK_FLASH_PRICE,
-  MEASURED_ITEMS_PER_HOUR,
-  OKKIN_BATCH_SIZE_DEFAULT,
-  deepseekDailyBudgetUsd,
   ledgerMaxDays,
   ledgerMaxEntries,
 } from "@/lib/triage-lane-config";
@@ -89,38 +80,5 @@ describe("t2548 ledger bound", () => {
     const rebooted = new TriageLedger(path);
     for (const id of kept) expect(rebooted.isDone(id)).toBe(true);
     expect(rebooted.isDone("gone")).toBe(false);
-  });
-});
-
-describe("t2548 estimated DeepSeek spend at current volume", () => {
-  it("stays under 10 cents a day at the measured volume", () => {
-    // Numbers used: 1,181 new rows/hour (measured, data/datum-journal.jsonl,
-    // 2026-11-21 06:00-07:00 MT: 4,724 rows in the 4h window), 10% escalate
-    // (conservative for a geopolitical desk), Okkin 6 rows/call, DeepSeek 25
-    // rows/call, 45 prompt + 30 completion tokens per row, 120 token batch
-    // instruction, DeepSeek Flash list price $0.28/$0.42 per 1M tokens.
-    const base = {
-      itemsPerHour: MEASURED_ITEMS_PER_HOUR,
-      okkinBatchSize: OKKIN_BATCH_SIZE_DEFAULT,
-      deepseekBatchSize: 25,
-      promptTokensPerRow: 45,
-      promptOverheadTokens: 120,
-      completionTokensPerRow: 30,
-      inputPerM: DEEPSEEK_FLASH_PRICE.inputPerM,
-      outputPerM: DEEPSEEK_FLASH_PRICE.outputPerM,
-    };
-    const cheap = estimateSpend({ ...base, escalateShare: ASSUMED_ESCALATE_SHARE });
-    // ~$0.075/day, ~197 Okkin calls/hour, ~5 DeepSeek calls/hour.
-    expect(cheap.usdPerDay).toBeLessThan(0.1);
-    expect(cheap.usdPerDay).toBeGreaterThan(0.05);
-    expect(cheap.deepseekCallsPerHour).toBeLessThanOrEqual(5);
-    expect(cheap.okkinCallsPerHour).toBeLessThan(200);
-    // The last 60 minutes were busier (4,724 rows): still under 10 cents.
-    const burst = estimateSpend({ ...base, itemsPerHour: 4_724, escalateShare: ASSUMED_ESCALATE_SHARE });
-    expect(burst.usdPerDay).toBeLessThan(0.42);
-    // Worst case on the old feed mix (40% escalate) is over the cap, and that
-    // is exactly what the hard guard exists for: the lane pauses at $0.10.
-    expect(estimateSpend({ ...base, escalateShare: 0.4 }).usdPerDay).toBeGreaterThan(0.1);
-    expect(deepseekDailyBudgetUsd({})).toBe(0.1);
   });
 });

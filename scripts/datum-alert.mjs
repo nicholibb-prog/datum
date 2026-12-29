@@ -13,6 +13,8 @@ import { readFileSync, writeFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
+import "./load-env.mjs";
+
 /** Three consecutive bad checks (about three minutes) before a line. */
 export const STRIKES = 3;
 export const FEED_FAIL_LIMIT = 5;
@@ -113,7 +115,7 @@ async function check(base, stateFile) {
 async function main() {
   const args = process.argv.slice(2);
   const watch = args.includes("--watch");
-  const [base = "http://127.0.0.1:43123", stateFile = "data/datum-alert-state.json"] = args.filter((arg) => arg !== "--watch");
+  const [base = `http://127.0.0.1:${(process.env.PORT ?? "").trim() || "43123"}`, stateFile = "data/datum-alert-state.json"] = args.filter((arg) => arg !== "--watch");
   let silent = false;
   do {
     try {

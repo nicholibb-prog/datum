@@ -45,14 +45,14 @@ describe("no drops", () => {
     ];
     // annotations: id -> classification, the desk key is the sha256 of the URL.
     const annotations = new Map<string, Classification>();
-    for (const item of items) annotations.set(eventId(item.url), "okkin");
+    for (const item of items) annotations.set(eventId(item.url), "local");
     const desk = await buildDesk(items, [], NOW, undefined, undefined, annotations);
     const titles = desk.deskOf.map((event) => event.title);
     expect(titles).toContain("Minister reached at home after the leak");
     expect(titles).toContain("Parliament approves the 2027 budget");
     for (const event of desk.deskOf) {
-      if (event.title.startsWith("Minister")) expect(event.classification).toBe("okkin");
-      if (event.title.startsWith("Parliament")) expect(event.classification).toBe("okkin");
+      if (event.title.startsWith("Minister")) expect(event.classification).toBe("local");
+      if (event.title.startsWith("Parliament")) expect(event.classification).toBe("local");
     }
     // Every row accounted for: shown + duplicates + rejected = ingested.
     expect(desk.ledger.reconciled).toBe(true);

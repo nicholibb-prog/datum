@@ -13,24 +13,20 @@ export type Layer = "political" | "physical";
 
 export type Corroboration = "single" | "multi";
 
-/**
- * Who called an item (t2411 split): DeepSeek through crew-lite, local Okkin,
- * the legacy rule fallback, or nobody yet (still queued).
- */
-export type Classification = "deepseek" | "okkin" | "rules" | "unclassified";
+/** Who labelled a headline: a model, the built-in word rules, or nobody yet. */
+export type Classification = "claude" | "local" | "rules" | "unclassified";
 
-/** One classifier verdict, whichever produced it. */
+/** One label for a headline, whoever gave it. */
 export interface Triage {
   geo: "yes" | "no" | "unknown";
+  /** A model's label (triage-lane.ts) or the word rules' category (classify.ts). */
   category: string;
   countries: string[];
+  /** What decided it, in a few words. */
   summary: string;
-  /** False when the rule fallback stood in for the model. */
+  /** False when the word rules stood in for a model. */
   classified: boolean;
-  /** t2411: the model lane that produced this verdict, when one did. */
-  classifiedBy?: "deepseek" | "okkin";
-  /** t2411: why it went there (private, controversial, ds-fallback). */
-  reason?: "private" | "controversial" | "ds-fallback" | null;
+  classifiedBy?: "claude" | "local";
 }
 
 export interface EventSource {

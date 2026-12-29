@@ -14,7 +14,10 @@ const SECRET_PARAM = new RegExp(`^(?:${SECRET_NAMES})$`, "i");
 const SECRET_IN_QUERY = new RegExp(`([?&](?:${SECRET_NAMES})=)[^&#\\s]*`, "gi");
 const URL_IN_TEXT = /https?:\/\/[^\s"'<>`]+/gi;
 const BEARER = /(\b(?:bearer|basic)\s+)[A-Za-z0-9._~+/-]{6,}=*/gi;
-const AUTH_HEADER = /(\b(?:x-[\w-]*token|authorization|proxy-authorization|cookie)\b\s*[:=]\s*)\S+/gi;
+const AUTH_HEADER = /(\b(?:x-[\w-]*(?:token|key)|authorization|proxy-authorization|cookie)\b\s*[:=]\s*)\S+/gi;
+
+/** An Anthropic key, wherever it turns up and however it is quoted. */
+const ANTHROPIC_KEY = /sk-ant-[\w-]+/g;
 
 export const MASK = "***";
 
@@ -41,6 +44,7 @@ export function redactUrl(value: string): string {
 export function redactText(value: string): string {
   return value
     .replace(URL_IN_TEXT, (match) => redactUrl(match))
+    .replace(ANTHROPIC_KEY, `sk-ant-${MASK}`)
     .replace(BEARER, `$1${MASK}`)
     .replace(AUTH_HEADER, `$1${MASK}`);
 }

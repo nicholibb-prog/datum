@@ -21,7 +21,7 @@ describe("B9/53 per-build triage map memo", () => {
     const first = triageMapForTest(state(1), memo);
     const second = triageMapForTest(state(1), memo);
     expect(second).toBe(first);
-    expect(first.get("https://e.org/a")).toBe("okkin");
+    expect(first.get("https://e.org/a")).toBe("local");
     expect(first.get("https://e.org/b")).toBe("rules");
   });
 
@@ -33,6 +33,6 @@ describe("B9/53 per-build triage map memo", () => {
     const memo: TrieMapMemo = {};
     triageMapForTest(state(1), memo);
     const afterChange = triageMapForTest(state(2), memo);
-    expect(afterChange.get("https://e.org/a")).toBe("okkin");
+    expect(afterChange.get("https://e.org/a")).toBe("local");
   });
 });

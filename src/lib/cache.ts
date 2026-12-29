@@ -9,7 +9,7 @@ import { BROWSER_AGENT, FEEDS, GDELT_INDEX, USER_AGENT, feedTimeoutMs, type Feed
 import { beginHostFetch, finishHostFetch, hostDelayMs, parseRetryAfter, releaseHost, type HostBackoff } from "@/lib/host-backoff";
 import { feedDelayMs, noteFeedFailure, type FeedBackoff } from "@/lib/feed-backoff";
 import { ruleTriage } from "@/lib/classify";
-import type { Triage } from "@/lib/okkin";
+import type { Triage } from "@/lib/types";
 import { DISK_CHECK_MS, diskLow, guardDisk } from "@/lib/disk-guard";
 import { LaneHealth, type LaneName } from "@/lib/lane-health";
 import { triageView, type TriageView } from "@/lib/lane-message";
@@ -19,7 +19,7 @@ import { METRICS_WINDOW_MS, logEvent, metricsEnabled, metricsLine, type LogOutco
 import { redactError, redactText } from "@/lib/redact";
 import type { BudgetGuard } from "@/lib/triage-budget";
 import { nextPassAt, passDue } from "@/lib/triage-schedule";
-import { okkinFallbackOn, okkinPassBudgetMs, passIntervalMs, triagePassBudgetMs, triagePassMaxRows } from "@/lib/triage-lane-config";
+import { claudeBatchSize, claudeModel, claudeOff, oldNamesInUse, okkinFallbackOn, okkinPassBudgetMs, passIntervalMs, triagePassBudgetMs, triagePassMaxRows } from "@/lib/triage-lane-config";
 import { defaultBudget, runTriageLane, triageMode } from "@/lib/triage-lane-run";
 import { itemsPerMinute, passLine } from "@/lib/triage-pass";
 import { mayFetch, newFetchBudget, recordFetch, type FetchBudget } from "@/lib/fetch-budget";
@@ -107,6 +107,8 @@ interface Bag {
   logMetrics?: { at: number; polls: number; refreshes: number; errors: number; latencies: number[] };
   /** B9/53: bumped whenever okkinAnnotations is replaced (the per-build memo). */
   okkinAnnotationsAt?: number;
+  /** Ids on the rail of the last build: what a reader sees first. */
+  railIds?: Set<string>;
   /** Which model lanes are resting after a failure, and why. */
   lanes: LaneHealth;
   /** Today's cloud spend against the daily cap. */
@@ -295,11 +297,11 @@ function bag(): Bag {
  *  on thousands of rows per build. Key by the row's own url, then its canonical. */
 function classifyEvent(event: GeoEvent, triage: Triage | undefined, summary: string | undefined, canonical: Map<string, string>, fallback: Map<string, Classification>): GeoEvent {
   if (triage?.classified) {
-    return { ...event, classification: "okkin", geo: triage.geo, category: triage.category, summary: summary ?? triage.summary };
+    return { ...event, classification: triage.classifiedBy ?? "local", geo: triage.geo, category: triage.category, summary: summary ?? triage.summary };
   }
   const key = canonical.get(event.url) ?? canonicalUrl(event.url);
   const known = key ? fallback.get(key) ?? fallback.get(event.url) : fallback.get(event.url);
-  if (known === "okkin" && key && triage) return { ...event, classification: "okkin" };
+  if (known && known !== "rules" && key && triage) return { ...event, classification: known };
   const rule = ruleTriage(event.title, event.outlet);
   return { ...event, classification: "rules", geo: rule.geo, category: rule.category, summary: rule.summary };
 }
@@ -958,9 +960,9 @@ function triageMap(state: Bag, cache?: TrieMapMemo): Map<string, Classification>
   if (memo && memo.entries === keys.length && memo.at === state.okkinAnnotationsAt) return memo.map;
   const aliases = freshStore().aliases;
   for (const [key, triage] of Object.entries(base)) {
-    calls.set(key, triage.classified ? "okkin" : "rules");
+    calls.set(key, triage.classified ? (triage.classifiedBy ?? "local") : "rules");
     const raw = aliases?.get(key);
-    if (raw) calls.set(raw, triage.classified ? "okkin" : "rules");
+    if (raw) calls.set(raw, triage.classified ? (triage.classifiedBy ?? "local") : "rules");
   }
   if (cache) cache.triage = { entries: keys.length, at: state.okkinAnnotationsAt, map: calls };
   return calls;
@@ -1014,6 +1016,7 @@ export async function snapshot(now = Date.now()): Promise<Snapshot> {
   for (const event of built.depth) if (!seen.has(event.id)) seen.set(event.id, event.firstSeen);
   state.seen = seen;
   state.deskOf = built.deskOf;
+  state.railIds = new Set(built.rail.map((event) => event.id));
   state.ledger = built.ledger;
   logLedger(built.ledger);
   const feeds = health();
@@ -1169,36 +1172,61 @@ function maybeGuardDisk(now: number): void {
   guardDisk((process.env.DATUM_DIR ?? process.cwd()).trim() || process.cwd());
 }
 
-/** Rows without an answer that the lane in use may be asked about. */
-function waitingRows(state: Bag, now: number): number {
+/**
+ * The headlines worth asking a model about, best first. The word rules have
+ * already dropped soft news and labelled the plain cases, so what is left for a
+ * model is what a reader is looking at (the rail), what is sealed must-see, and
+ * what the rules could not place. Only the last day counts: an old row that
+ * was never sorted is history.
+ */
+export function rowsToAsk(state: Bag, now: number): { id: string; title: string; outlet: string }[] {
   const cloud = triageMode(process.env) === "cloud";
-  return state.deskOf.filter((event) => !state.triage?.holdOff(event.id, now) && !(cloud && isPrivate(event))).length;
+  const rail = state.railIds;
+  const rows = state.deskOf.filter((event) => {
+    if (!rail?.has(event.id) && !event.mustSee && !(event.category === "other" && now - Date.parse(event.seenAt) < DAY_MS)) return false;
+    return !state.triage?.holdOff(event.id, now) && !(cloud && isPrivate(event));
+  });
+  const first = (event: GeoEvent): number => (event.mustSee ? 0 : rail?.has(event.id) ? 1 : 2);
+  return rows
+    .sort((a, b) => first(a) - first(b) || (b.seenAt > a.seenAt ? 1 : b.seenAt < a.seenAt ? -1 : 0))
+    .map((event) => ({ id: event.id, title: event.title, outlet: event.outlet }));
 }
+const DAY_MS = 24 * 60 * 60_000;
 
-/** The gate is ten patterns; the desk holds thousands of rows and asks every few seconds. */
+/** The gate is several patterns; the desk is asked about its rows every few seconds. */
 const privateMemo = new WeakMap<GeoEvent, boolean>();
 function isPrivate(event: GeoEvent): boolean {
   const known = privateMemo.get(event);
   if (known !== undefined) return known;
-  const answer = holdsPrivateDetail(event.title ?? "", event.outlet);
+  const answer = holdsPrivateDetail(event.title, event.outlet);
   privateMemo.set(event, answer);
   return answer;
 }
 
-/** Is there any row a pass could ask a model about now? */
-export function hasTriageWork(state: Bag, now = Date.now()): boolean {
-  return !triagePaused() && waitingRows(state, now) > 0;
-}
+/** Full batches may follow each other this closely, so a busy hour is many small bills, not one burst. */
+export const FULL_BATCH_GAP_MS = 5 * 60_000;
 
 /**
- * Is a triage pass due? Once per interval, and sooner when a lane that failed
- * has rested long enough to be tested again, so the waiting rows go through
- * soon after the outage ends. A process that never ran one is due at once.
+ * Why a triage pass should start now, or null.
+ *
+ *   batch      Claude is in use and a full batch is waiting
+ *   interval   something is waiting and the longest wait is up
+ *   recovered  the lane in use failed, has rested, and is worth one test
+ *
+ * With nothing new there is no reason, so there is no call.
  */
-export function triagePassDue(state: Bag, now: number, env: Record<string, string | undefined> = process.env): boolean {
-  if (passDue(state.triagePassAt ?? persistedPassAt(env) ?? null, passIntervalMs(env), now)) return true;
+export function passReason(state: Bag, now: number, waiting: number, env: Record<string, string | undefined> = process.env): "batch" | "interval" | "recovered" | null {
+  if (waiting === 0) return null;
+  const last = state.triagePassAt ?? persistedPassAt(env) ?? null;
+  if (passDue(last, passIntervalMs(env), now)) return "interval";
   const primary: LaneName = triageMode(env) === "cloud" ? "cloud" : "local";
-  return state.lanes !== undefined && state.lanes.get(primary).failure !== null && !state.lanes.resting(primary, now);
+  if (state.lanes.get(primary).failure !== null) return state.lanes.resting(primary, now) ? null : "recovered";
+  if (primary !== "cloud" || waiting < claudeBatchSize(env) || budgetOf(state).snapshot(now).paused) return null;
+  return last === null || now - last >= FULL_BATCH_GAP_MS ? "batch" : null;
+}
+
+function budgetOf(state: Bag): BudgetGuard {
+  return (state.budget ??= defaultBudget());
 }
 
 /**
@@ -1233,19 +1261,21 @@ function markTriagePass(state: Bag, now: number): void {
 }
 
 /**
- * Start one triage pass (triage-lane-run.ts) over the rows on the desk and put
- * its answers on them. A row no lane could take stays as it is and is offered
+ * Start a triage pass (triage-lane-run.ts) if there is a reason to, and put its
+ * answers on the rows. A row no lane could take stays as it is and is offered
  * again by a later pass.
  */
-function startTriagePass(state: Bag, now: number): void {
+function maybeTriage(state: Bag, now: number): void {
   const ledger = state.triage;
-  if (!ledger || state.okkinFlight || state.synthetic || triagePaused()) return;
-  const rows = state.deskOf.map((event) => ({ id: event.id, title: event.title, outlet: event.outlet }));
-  // A pass that only tests whether the cloud is back leaves the graphics card alone.
+  if (!ledger || state.okkinFlight || state.synthetic) return;
+  const rows = rowsToAsk(state, now);
+  const reason = passReason(state, now, rows.length);
+  if (!reason || triagePaused()) return;
+  // A pass in between intervals leaves the graphics card alone.
   const localAllowed = passDue(state.localPassAt ?? null, passIntervalMs(process.env), now);
   const before = laneSignature(state);
   markTriagePass(state, now);
-  state.okkinFlight = runTriageLane(rows, { ledger, health: state.lanes, budget: (state.budget ??= defaultBudget()), localAllowed })
+  state.okkinFlight = runTriageLane(rows, { ledger, health: state.lanes, budget: budgetOf(state), localAllowed, flush: reason !== "batch" })
     .then((run) => {
       if (run.local.ran) state.localPassAt = now;
       const annotations = { ...state.okkinAnnotations };
@@ -1260,7 +1290,7 @@ function startTriagePass(state: Bag, now: number): void {
       const answered = run.sortedLocally + run.cloudAnswered;
       state.okkin = {
         ran: run.local.ran || run.cloud.ran,
-        model: run.local.model ?? (run.cloud.ran ? "cloud" : null),
+        model: run.cloudAnswered > 0 ? claudeModel(process.env) : run.local.model,
         error: triageNow(state).state === "down" ? triageNow(state).message : null,
         classified: answered,
         unclassified: run.waiting,
@@ -1304,13 +1334,16 @@ function laneSignature(state: Bag): string {
 
 /** The state of headline sorting in plain words: page, status routes and alert all read this. */
 function triageNow(state: Bag): TriageView {
+  const budget = budgetOf(state).snapshot();
   return triageView({
     health: state.lanes,
     primary: triageMode(process.env) === "cloud" ? "cloud" : "local",
     fallback: okkinFallbackOn(process.env),
     paused: triagePaused(),
     synthetic: state.synthetic,
-    budgetSpent: (state.budget ??= defaultBudget()).snapshot().paused,
+    budgetSpent: budget.paused,
+    budgetUsd: budget.budgetUsd,
+    claudeOff: claudeOff(process.env),
   });
 }
 
@@ -1320,9 +1353,9 @@ function kick(now: number): void {
   const state = bag();
   if (state.synthetic) return;
   const due = FEEDS.some((feed) => (state.slots.get(feed.id)?.nextAt ?? 0) <= now) || state.gdeltNextAt <= now;
-  // A pass runs when triagePassDue says so, not once per kick. Feed polls keep
+  // A pass runs when passReason says so, not once per kick. Feed polls keep
   // their own cadence and never wait for a model.
-  if (!due && !state.okkinFlight && triagePassDue(state, now) && hasTriageWork(state, now)) startTriagePass(state, now);
+  if (!due) maybeTriage(state, now);
   if (!due || state.flight) return;
   state.flight = refreshDue(now)
     .then(() => {
@@ -1333,8 +1366,7 @@ function kick(now: number): void {
       void publish();
     })
     .then(() => {
-      const at = Date.now();
-      if (triagePassDue(bag(), at) && hasTriageWork(bag(), at)) startTriagePass(bag(), at);
+      maybeTriage(bag(), Date.now());
     })
     .catch((error) => console.error(redactError(error)))
     .finally(() => {
@@ -1356,6 +1388,7 @@ export function warmDesk(reason: "boot" | "request" = "request"): void {
   if (!state.logged) {
     state.logged = true;
     console.error(`datum poller ${reason} ${state.synthetic ? "seed" : "live"} unref`);
+    for (const line of oldNamesInUse(process.env)) console.error(`datum setting ${line}; the old name stops working in the next release`);
   }
   kick(Date.now());
 }
@@ -1570,11 +1603,11 @@ export function triageStatus(now = Date.now()): {
   deskRows: number;
   /** Rows a model has not sorted yet and could be asked about now. */
   waiting: number;
-  hasWork: boolean;
-  due: boolean;
+  /** Why a pass would start right now, or null. */
+  due: "batch" | "interval" | "recovered" | null;
   intervalMs: number;
-  /** Cloud unless data/OKKIN_TAKEOVER exists or TRIAGE_PRIMARY_LANE=okkin. */
-  mode: "cloud" | "okkin-emergency";
+  /** Which lane does the work: see triageMode. */
+  mode: "cloud" | "local";
   /** What the page says about sorting, and the state of each lane. */
   view: TriageView;
   /** Wall-clock caps (ms) of one cloud pass and one local Okkin pass, and the row cap. */
@@ -1595,11 +1628,11 @@ export function triageStatus(now = Date.now()): {
 } {
   const state = bag();
   state.triage ??= new TriageLedger(triageLedgerPath());
+  const waiting = rowsToAsk(state, now).length;
   return {
     deskRows: state.deskOf.length,
-    waiting: waitingRows(state, now),
-    hasWork: hasTriageWork(state, now),
-    due: triagePassDue(state, now),
+    waiting,
+    due: triagePaused() ? null : passReason(state, now, waiting),
     intervalMs: passIntervalMs(process.env),
     mode: triageMode(process.env),
     view: triageNow(state),

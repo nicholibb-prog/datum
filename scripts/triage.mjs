@@ -9,6 +9,7 @@
 import { existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
+import "./load-env.mjs";
 import { TriageLedger } from "../src/lib/triage-ledger.ts";
 import { ledgerPathFor } from "../src/lib/triage-paths.ts";
 

@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { GET as triageStatusRoute } from "@/app/api/triage/status/route";
-import { ledgerNow, snapshot, triagePassDue, warmDesk } from "@/lib/cache";
+import { ledgerNow, snapshot, passReason, warmDesk } from "@/lib/cache";
 import { publishDesk, resetDesk } from "@/lib/desk-store";
 import { failureFromStatus, LANE_RETRY_CAP_MS, LANE_RETRY_FIRST_MS, LaneHealth, retryPauseMs, type LaneFailure } from "@/lib/lane-health";
 import { laneMessage, triageView, type TriageViewInput } from "@/lib/lane-message";
@@ -11,7 +11,7 @@ import { TriageLedger } from "@/lib/triage-ledger";
 const NOW = Date.UTC(2026, 11, 8, 12, 0);
 
 function input(over: Partial<TriageViewInput> = {}): TriageViewInput {
-  return { health: new LaneHealth(), primary: "cloud", fallback: true, paused: false, synthetic: false, budgetSpent: false, ...over };
+  return { health: new LaneHealth(), primary: "cloud", fallback: true, paused: false, synthetic: false, budgetSpent: false, budgetUsd: 0.1, claudeOff: null, ...over };
 }
 
 function broken(lane: "cloud" | "local", failure: LaneFailure): LaneHealth {
@@ -43,7 +43,7 @@ describe("what the page says about sorting", () => {
   it("names the reason in plain words, and what happens to headlines meanwhile", () => {
     const view = triageView(input({ health: broken("cloud", { kind: "billing", detail: "HTTP 402" }) }));
     expect(view.state).toBe("down");
-    expect(view.message).toBe("The cloud model is out of credit. New headlines keep their word-rule labels until then.");
+    expect(view.message).toBe("Claude is out of credit. New headlines keep their word-rule labels until then.");
     expect(view.message).not.toMatch(/402|HTTP/);
   });
 
@@ -57,18 +57,29 @@ describe("what the page says about sorting", () => {
   it("says when the local model is filling in for the cloud", () => {
     const health = broken("cloud", { kind: "overloaded" });
     health.ok("local", NOW);
-    expect(triageView(input({ health })).message).toBe("The cloud model is overloaded. The local model is filling in.");
+    expect(triageView(input({ health })).message).toBe("Claude is overloaded. The local model is filling in.");
   });
 
   it("tells a pause and a spent budget apart from a fault", () => {
     expect(triageView(input({ paused: true })).state).toBe("paused");
-    expect(triageView(input({ budgetSpent: true })).message).toContain("budget is used up");
+    expect(triageView(input({ budgetSpent: true })).message).toContain("Today's Claude budget of $0.10 is used up");
     expect(triageView(input({ synthetic: true })).state).toBe("off");
     expect(triageView(input()).state).toBe("ok");
   });
 
+  it("treats a desk with no key and no Ollama as not set up, not as broken", () => {
+    const view = triageView(input({ claudeOff: "no-key", primary: "local", health: broken("local", { kind: "unreachable" }) }));
+    expect(view.state).toBe("off");
+    expect(view.message).toBe("No model is set up: Claude is off: no API key is set, and Ollama is not running. Headlines are labelled by word rules.");
+    // With a local model that used to work, the same failure is news.
+    const health = new LaneHealth();
+    health.ok("local", NOW);
+    health.fail("local", { kind: "unreachable" }, NOW + 1);
+    expect(triageView(input({ claudeOff: "no-key", primary: "local", health })).state).toBe("down");
+  });
+
   it("has a sentence for every kind of failure in both lanes", () => {
-    const kinds = ["billing", "auth", "rejected", "rate", "overloaded", "timeout", "unreachable", "no-model", "memory", "bad-reply"] as const;
+    const kinds = ["billing", "spend-limit", "auth", "rejected", "rate", "overloaded", "timeout", "unreachable", "no-model", "memory", "bad-reply"] as const;
     for (const kind of kinds) for (const lane of ["cloud", "local"] as const) expect(laneMessage(lane, { kind }).length).toBeGreaterThan(10);
   });
 });
@@ -86,6 +97,7 @@ describe("a lane that goes down reaches the page and the status route", () => {
     delete (globalThis as { __datum?: unknown }).__datum;
     resetDesk();
     process.env.TRIAGE_OKKIN_FALLBACK = "off";
+    process.env.ANTHROPIC_API_KEY = "test-key";
     process.env.TRIAGE_BUDGET_FILE = "/nonexistent-datum/budget.jsonl";
     vi.spyOn(console, "error").mockImplementation(() => undefined);
   });
@@ -94,6 +106,7 @@ describe("a lane that goes down reaches the page and the status route", () => {
     if (bag?.timer) clearInterval(bag.timer);
     delete (globalThis as { __datum?: unknown }).__datum;
     delete process.env.TRIAGE_OKKIN_FALLBACK;
+    delete process.env.ANTHROPIC_API_KEY;
     delete process.env.TRIAGE_BUDGET_FILE;
     resetDesk();
     vi.unstubAllGlobals();
@@ -101,7 +114,7 @@ describe("a lane that goes down reaches the page and the status route", () => {
   });
 
   it("changes the page revision, keeps the row, and is due again once the lane has rested", async () => {
-    vi.stubGlobal("fetch", vi.fn(async () => new Response("no credit", { status: 402 })));
+    vi.stubGlobal("fetch", vi.fn(async () => Response.json({ type: "error", error: { type: "invalid_request_error", message: "Your credit balance is too low to access the Anthropic API." } }, { status: 400 })));
     const bag = desk();
     const now = Date.now();
     const item = {
@@ -122,7 +135,7 @@ describe("a lane that goes down reaches the page and the status route", () => {
     await bag.okkinFlight;
     const after = await snapshot(now);
     expect(after.events).toHaveLength(1);
-    expect(after.triage?.message).toMatch(/^The cloud model is out of credit\./);
+    expect(after.triage?.message).toMatch(/^Claude is out of credit\./);
     expect(after.revision).not.toBe(before.revision);
 
     const body = (await (await triageStatusRoute()).json()) as { state: string; error: string; waiting: number; scheduler: { ledger: { exhausted: number } } };
@@ -132,7 +145,7 @@ describe("a lane that goes down reaches the page and the status route", () => {
 
     // Not due while it rests, due as soon as it has, long before the 2 h interval.
     const at = Date.now();
-    expect(triagePassDue(bag as never, at, {})).toBe(false);
-    expect(triagePassDue(bag as never, at + LANE_RETRY_FIRST_MS + 1_000, {})).toBe(true);
+    expect(passReason(bag as never, at, 1)).toBeNull();
+    expect(passReason(bag as never, at + LANE_RETRY_FIRST_MS + 1_000, 1)).toBe("recovered");
   });
 });

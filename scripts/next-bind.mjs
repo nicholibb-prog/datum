@@ -1,6 +1,7 @@
 import { spawn } from "node:child_process";
 import { createRequire } from "node:module";
 
+import "./load-env.mjs";
 import { resolveBindHost } from "../src/lib/bind-host.ts";
 import { heapFlag } from "../src/lib/boot.ts";
 import { loadSessionSecret } from "../src/lib/session-cookie.ts";

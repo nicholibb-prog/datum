@@ -1,7 +1,7 @@
 /**
  * geo-t2560: a reusable spend ledger. Same file format and same MT-day
  * arithmetic as the triage budget (reserve before a call, settle after), so
- * one reader can answer "what did DeepSeek cost today" for every lane.
+ * one reader can answer "what did Claude cost today" for every lane.
  *
  * The live file is `data/triage-budget.jsonl`: the cheap triage lane opens a
  * reservation on it. A lane cannot open a reservation of its own it already

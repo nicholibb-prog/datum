@@ -7,6 +7,7 @@
 import { execFileSync, spawn } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 
+import "./load-env.mjs";
 import { healthRequest, summarizeRequest } from "../src/lib/okkin.ts";
 
 const pidFile = "data/okkin-ollama.pid";

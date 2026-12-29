@@ -1,5 +1,5 @@
 /**
- * geo-t2560: DeepSeek spend for the MT day, read from the one ledger the
+ * What Claude cost today, read from the one ledger the
  * budget guard writes (`data/triage-budget.jsonl`). The desk shows the same
  * number the guard enforces, so "under the cap" is checkable from outside.
  *
@@ -10,7 +10,7 @@
 import { readFileSync } from "node:fs";
 
 import { mountainDay, spendOnDay, type SpendEvent } from "@/lib/spend-ledger";
-import { deepseekDailyBudgetUsd } from "@/lib/triage-lane-config";
+import { claudeDailyBudgetUsd } from "@/lib/triage-lane-config";
 import { budgetPathFor } from "@/lib/triage-paths";
 
 export interface SpendReport {
@@ -49,7 +49,7 @@ function readLines(path: string): SpendEvent[] {
 
 export function spendReport(now = Date.now(), env: Record<string, string | undefined> = process.env): SpendReport {
   const day = mountainDay(now);
-  const budgetUsd = deepseekDailyBudgetUsd(env);
+  const budgetUsd = claudeDailyBudgetUsd(env);
   const totals = spendOnDay(readLines(budgetPathFor(env)), day);
   const spentUsd = Math.round((totals.settledUsd + totals.openUsd) * 1e6) / 1e6;
   return {

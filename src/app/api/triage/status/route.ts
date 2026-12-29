@@ -34,7 +34,7 @@ export async function GET() {
       rows: snap ? snap.events.length + snap.depth.length : 0,
       // Why the last pass did or did not start.
       scheduler,
-      // geo-t2560: DeepSeek spend for the MT day, from the guard's own ledger.
+      // Today's Claude spend, from the budget guard's own ledger.
       spend,
     },
     { headers: { "cache-control": "no-store", "x-datum-triage": "1" } },

@@ -105,7 +105,7 @@ describe("material rules", () => {
       classified: true,
     };
     const withVerdict = (raw: RawItem) =>
-      buildDesk([raw], [], NOW, undefined, undefined, new Map<string, Classification>([[eventId(canonicalUrl(raw.url) ?? raw.url), "okkin"]]));
+      buildDesk([raw], [], NOW, undefined, undefined, new Map<string, Classification>([[eventId(canonicalUrl(raw.url) ?? raw.url), "local"]]));
 
     // Material rule + a model "yes", but no official source, no second listed
     // domain and no dataset alert: SPEC.md:26-35 says no seal. The verdict is
@@ -114,7 +114,7 @@ describe("material rules", () => {
       item({ title, url: "https://www.bbc.co.uk/news/articles/triage-seal", triage }),
     );
     expect(verdictOnly.rail).toHaveLength(1);
-    expect(verdictOnly.rail[0]?.classification).toBe("okkin");
+    expect(verdictOnly.rail[0]?.classification).toBe("local");
     expect(verdictOnly.rail[0]?.geo).toBe("yes");
     expect(verdictOnly.rail[0]?.mustSee).toBe(false);
 

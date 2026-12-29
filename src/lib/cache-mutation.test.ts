@@ -9,8 +9,8 @@ import {
   boundMap,
   boundRecord,
   feedHealthOk,
+  FULL_BATCH_GAP_MS,
   feedPollChanges,
-  hasTriageWork,
   ledgerLine,
   ledgerNow,
   pruneRecord,
@@ -23,7 +23,8 @@ import {
   testRefreshFeed,
   triageLedgerPath,
   triageMapForTest,
-  triagePassDue,
+  passReason,
+  rowsToAsk,
   triagePaused,
   triageStatus,
   warmDesk,
@@ -32,7 +33,9 @@ import { resetDesk } from "@/lib/desk-store";
 import { FEEDS, GDELT_INDEX } from "@/lib/feeds";
 import { freshStore } from "@/lib/freshness-store";
 import { METRICS_WINDOW_MS } from "@/lib/log-line";
-import type { Triage } from "@/lib/okkin";
+import type { Triage } from "@/lib/types";
+import { LaneHealth } from "@/lib/lane-health";
+import { BudgetGuard } from "@/lib/triage-budget";
 import { TriageLedger } from "@/lib/triage-ledger";
 
 /** The parts of the process bag these tests write and read back. */
@@ -105,6 +108,7 @@ afterEach(() => {
   vi.restoreAllMocks();
   delete process.env.DATUM_METRICS;
   delete process.env.TRIAGE_PRIMARY_LANE;
+  delete process.env.ANTHROPIC_API_KEY;
   delete process.env.OKKIN_RAM_LIMIT_PCT;
   delete process.env.OKKIN_COOLDOWN_MS;
   delete process.env.TRIAGE_PASS_INTERVAL_MS;
@@ -243,8 +247,8 @@ describe("cache: triage map memo", () => {
   it("maps annotated keys and their raw aliases", () => {
     freshStore().aliases = new Map([["https://canon.test/a", "https://raw.test/a"]]);
     const map = triageMapForTest({ okkinAnnotations: { "https://canon.test/a": triage, "https://canon.test/b": rule } });
-    expect(map.get("https://canon.test/a")).toBe("okkin");
-    expect(map.get("https://raw.test/a")).toBe("okkin");
+    expect(map.get("https://canon.test/a")).toBe("local");
+    expect(map.get("https://raw.test/a")).toBe("local");
     expect(map.get("https://canon.test/b")).toBe("rules");
   });
 
@@ -264,24 +268,52 @@ describe("cache: triage map memo", () => {
 describe("cache: scheduler predicates", () => {
   const now = 1_000_000_000_000;
 
-  it("is due once per interval and never when paused", () => {
-    expect(triagePassDue({ triagePassAt: undefined } as never, now)).toBe(true);
-    expect(triagePassDue({ triagePassAt: now } as never, now + 2 * MIN)).toBe(false);
-    // t2799u: the default cadence is one bounded pass every 2 h (1 min slack).
-    expect(triagePassDue({ triagePassAt: now } as never, now + 3 * MIN)).toBe(false);
-    expect(triagePassDue({ triagePassAt: now } as never, now + 119 * MIN)).toBe(true);
-    expect(triagePassDue({ triagePassAt: now } as never, now + MIN, { TRIAGE_PASS_INTERVAL_MS: String(MIN) })).toBe(true);
+  const KEY = { ANTHROPIC_API_KEY: "test-key", DATUM_DIR: "/nonexistent-datum" };
+  const desk = (over: Record<string, unknown> = {}) => ({ lanes: new LaneHealth(), budget: new BudgetGuard(null, 0.1), triagePassAt: now, ...over }) as never;
+
+  it("starts no pass when nothing is waiting, however long it has been", () => {
+    expect(passReason(desk({ triagePassAt: undefined }), now, 0, KEY)).toBeNull();
+    expect(passReason(desk(), now + 24 * HOUR, 0, KEY)).toBeNull();
   });
 
-  it("reports work for an untried desk row", () => {
-    expect(hasTriageWork({ deskOf: [{ id: "a" }], triage: undefined } as never, now)).toBe(true);
-    expect(
-      hasTriageWork({ deskOf: [{ id: "a" }], triage: { holdOff: () => true } } as never, now),
-    ).toBe(false);
-    expect(
-      hasTriageWork({ deskOf: [{ id: "a" }], triage: { holdOff: () => false } } as never, now),
-    ).toBe(true);
-    expect(hasTriageWork({ deskOf: [] } as never, now)).toBe(false);
+  it("sends a few rows only when the longest wait is up", () => {
+    expect(passReason(desk({ triagePassAt: undefined }), now, 1, KEY)).toBe("interval");
+    expect(passReason(desk(), now + 60 * MIN, 24, KEY)).toBeNull();
+    expect(passReason(desk(), now + 119 * MIN, 1, KEY)).toBe("interval");
+    expect(passReason(desk(), now + MIN, 1, { ...KEY, TRIAGE_PASS_INTERVAL_MS: String(MIN) })).toBe("interval");
+  });
+
+  it("sends a full batch to Claude without waiting for the interval, but not in a burst", () => {
+    expect(passReason(desk(), now + FULL_BATCH_GAP_MS - 1, 25, KEY)).toBeNull();
+    expect(passReason(desk(), now + FULL_BATCH_GAP_MS, 25, KEY)).toBe("batch");
+    // The local model keeps to the interval, so the graphics card stays cool.
+    expect(passReason(desk(), now + FULL_BATCH_GAP_MS, 500, { ...KEY, TRIAGE_PRIMARY_LANE: "okkin" })).toBeNull();
+    // Nor is there a reason once today's money is gone.
+    const spent = new BudgetGuard(null, 0);
+    expect(passReason(desk({ budget: spent }), now + FULL_BATCH_GAP_MS, 25, KEY)).toBeNull();
+  });
+
+  it("asks about what a reader sees, what is sealed, and what the word rules could not place", () => {
+    const event = (id: string, over: Record<string, unknown> = {}) => ({ id, title: `Title ${id}`, outlet: "Wire", mustSee: false, category: "conflict", seenAt: new Date(now - HOUR).toISOString(), ...over });
+    process.env.ANTHROPIC_API_KEY = "test-key";
+    const bag = {
+      railIds: new Set(["rail-old", "rail-new", "sealed"]),
+      triage: { holdOff: (id: string) => id === "answered" },
+      deskOf: [
+        event("plain"),
+        event("unclear", { category: "other" }),
+        event("unclear-last-week", { category: "other", seenAt: new Date(now - 8 * 24 * HOUR).toISOString() }),
+        event("rail-old", { seenAt: new Date(now - 20 * HOUR).toISOString() }),
+        event("rail-new"),
+        event("sealed", { mustSee: true, seenAt: new Date(now - 30 * HOUR).toISOString() }),
+        event("answered", { category: "other" }),
+        event("private", { category: "other", title: "Aide called +1 555 010 9999" }),
+      ],
+    };
+    expect(rowsToAsk(bag as never, now).map((row) => row.id)).toEqual(["sealed", "rail-new", "rail-old", "unclear"]);
+    // The local model never sends anything off this machine, so it may see the private one.
+    process.env.TRIAGE_PRIMARY_LANE = "okkin";
+    expect(rowsToAsk(bag as never, now).map((row) => row.id)).toContain("private");
   });
 });
 
@@ -601,7 +633,7 @@ describe("cache: cheap pass wiring", () => {
     const now = Date.now();
     const bag = state();
     bag.triage = new TriageLedger(null);
-    bag.deskOf = [{ id: "p1", url: "https://e.org/p1", title: "Minister called at +1 555 010 9999", outlet: "Wire", sources: [] }];
+    bag.deskOf = [{ id: "p1", url: "https://e.org/p1", title: "Minister called at +1 555 010 9999", outlet: "Wire", category: "other", seenAt: new Date(now).toISOString(), sources: [] }];
     bag.okkinAnnotations = { gone: { geo: "yes", category: "war", countries: [], summary: "old", classified: true } };
     const doFetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input);
@@ -665,13 +697,13 @@ describe("cache: snapshot surface", () => {
       records: [],
     };
     expect(ledgerNow()).toBe(bag.ledger);
-    bag.deskOf = [{ id: "a" }];
+    bag.deskOf = [{ id: "a", title: "Unclear", outlet: "Wire", category: "other", seenAt: new Date().toISOString() }];
     bag.triage = { holdOff: () => false, counts: () => ({ done: 1, trying: 0, awaiting: 0, exhausted: 0 }) } as never;
     bag.okkin = null;
     const status = triageStatus(Date.now());
     expect(status.deskRows).toBe(1);
     expect(status.waiting).toBe(1);
-    expect(status.hasWork).toBe(true);
+    expect(status.due).toBe("interval");
     expect(status.inFlight).toBe(false);
     expect(status.ledger).toEqual({ done: 1, trying: 0, awaiting: 0, exhausted: 0 });
     expect(status.lastPass).toBeNull();

@@ -11,6 +11,7 @@ export type LaneName = "cloud" | "local";
 
 export type LaneFailureKind =
   | "billing"
+  | "spend-limit"
   | "auth"
   | "rejected"
   | "rate"
@@ -25,6 +26,8 @@ export interface LaneFailure {
   kind: LaneFailureKind;
   /** Short technical detail for the log (a status code, a percentage). Never a key or a headline. */
   detail?: string;
+  /** How long the service asked us to wait, when it said. */
+  retryAfterMs?: number;
 }
 
 export interface LaneState {
@@ -75,7 +78,7 @@ export class LaneHealth {
     this.lanes[lane] = {
       failure,
       since: state.since ?? now,
-      retryAt: now + retryPauseMs(failures),
+      retryAt: now + Math.max(retryPauseMs(failures), Math.min(failure.retryAfterMs ?? 0, LANE_RETRY_CAP_MS)),
       failures,
       lastOkAt: state.lastOkAt,
     };

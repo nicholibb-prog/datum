@@ -59,12 +59,9 @@ export class TriageLedger {
 
   constructor(path: string | null, resetAt?: number) {
     this.path = path;
-    // t2538: a boot RESUMES the ledger on disk. The reset time used to default
-    // to Date.now(), so every start (or supervisor restart) disagreed with the
-    // file header, rewrote the file empty and re-offered the whole desk to
-    // DeepSeek. Now a clock is only a reset time when the caller passes one on
-    // purpose (a new file, or an explicit reset); an existing file keeps its
-    // own header, whatever moment a restart happens to be.
+    // A boot resumes the ledger on disk. A reset time counts only when the
+    // caller passes one on purpose; otherwise every restart would disagree with
+    // the file header, empty the file and pay for the whole desk again.
     this.resetAt = resetAt ?? Date.now();
     this.hasExplicitReset = resetAt != null;
     if (path) {
@@ -224,6 +221,13 @@ export class TriageLedger {
     this.entries.set(id, { state: "trying", at: now, tries, nextAt });
     this.append({ id, s: "trying", at: now, n: tries, nextAt });
     return "trying";
+  }
+
+  /** The model will not answer about this row, now or later: it keeps its word-rule label. */
+  markRefused(id: string, now = Date.now()): void {
+    const tries = (this.entries.get(id)?.tries ?? 0) + 1;
+    this.entries.set(id, { state: "exhausted", at: now, tries, nextAt: 0 });
+    this.append({ id, s: "exhausted", at: now, n: tries, nextAt: 0 });
   }
 
   counts(now = Date.now()): { done: number; trying: number; awaiting: number; exhausted: number } {
