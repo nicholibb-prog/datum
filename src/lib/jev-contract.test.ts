@@ -11,7 +11,6 @@ import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { GET as events } from "@/app/api/events/route";
 import { GET as freshness } from "@/app/api/freshness/route";
 import { GET as health } from "@/app/api/health/route";
-import { GET as status } from "@/app/api/status/route";
 import { POST as summarize } from "@/app/api/summarize/route";
 import { GET as triage } from "@/app/api/triage/status/route";
 import { warmDesk } from "@/lib/cache";
@@ -84,17 +83,6 @@ describe("the Jev Command Center finds what it reads", () => {
     vi.unstubAllGlobals();
     expect(response.status).toBe(200);
     expect(await response.json()).toMatchObject({ text: "Talks in Ankara." });
-  });
-
-  it("/api/status: one light, one sentence, one line per part", async () => {
-    const body = await read(status as never, "/api/status");
-    expect(body).toMatchObject({ app: "datum", status: "green", reason: "Datum is showing sample headlines." });
-    expect(Date.parse(String(body.checkedAt))).not.toBeNaN();
-    expect(body.checks).toEqual([
-      { id: "desk", status: "green", message: expect.any(String) },
-      { id: "sources", status: "green", message: expect.any(String) },
-      { id: "sorting", status: "green", message: expect.any(String) },
-    ]);
   });
 
   it("the front page may not be framed, which Jev reads as: open it in its own tab", () => {

@@ -1,49 +1,27 @@
 import { describe, expect, it } from "vitest";
 
-import { DESK_STALE_MS, deskStatus, FEED_FAIL_LIMIT, START_LIMIT_MS, type StatusInput } from "@/lib/desk-status";
-import { evaluate, STRIKES } from "../../scripts/datum-alert.mjs";
+import { DESK_STALE_MS, evaluate, FEED_FAIL_LIMIT, STRIKES } from "../../scripts/datum-alert.mjs";
 
-const healthy: StatusInput = {
-  warm: true,
-  ageMs: 30_000,
-  upMs: 60 * 60_000,
-  headlines: 512,
-  stale: false,
-  sources: 118,
-  failed: ["one-is-always-down"],
-  synthetic: false,
-  triage: { state: "ok", message: "Claude is sorting headlines." },
+const healthy = {
+  feedsOk: 127,
+  feedsFailed: 0,
+  feedIds: [],
+  triageError: null,
+  triageClassified: 40,
+  triageModel: "okkin-lite:latest",
+  deskWarm: true,
+  deskAgeMs: 30_000,
+  deskPhase: "settled",
 };
-const deskStale: StatusInput = { ...healthy, ageMs: DESK_STALE_MS + 60_000 };
-const feedBad: StatusInput = { ...healthy, failed: Array.from({ length: FEED_FAIL_LIMIT + 1 }, (_, index) => `feed-${index}`) };
-const laneBad: StatusInput = { ...healthy, triage: { state: "down", message: "Claude is out of credit. New headlines keep their word-rule labels until then." } };
+const deskStale = { ...healthy, deskAgeMs: DESK_STALE_MS + 60_000, deskPhase: "fetching" };
+const feedBad = { ...healthy, feedsOk: 120, feedsFailed: 7, feedIds: ["a", "b", "c"] };
+const laneBad = { ...healthy, triageError: "unparsable lane reply", triageClassified: 0 };
 
-describe("the traffic light", () => {
-  it.each<[string, StatusInput, "green" | "amber" | "red", RegExp]>([
-    ["everything works", healthy, "green", /up to date with 512 headlines/],
-    ["sample headlines", { ...healthy, synthetic: true, ageMs: 99 * 60_000 }, "green", /sample headlines/],
-    ["just started", { ...healthy, warm: false, ageMs: null, upMs: 20_000 }, "amber", /is starting/],
-    ["never got going", { ...healthy, warm: false, ageMs: null, upMs: START_LIMIT_MS + 1 }, "red", /No headlines have arrived in the 3 minutes/],
-    ["stopped publishing", deskStale, "red", /not been updated for 11 minutes/],
-    ["no internet", { ...healthy, stale: true, failed: ["a"] }, "red", /No news source is answering/],
-    ["many sources down", feedBad, "amber", /6 of 118 sources are not answering \(feed-0, feed-1/],
-    ["the model is down", laneBad, "amber", /^Claude is out of credit/],
-    ["the owner paused sorting", { ...healthy, triage: { state: "paused", message: "Sorting is paused." } }, "green", /up to date/],
-    ["no model was ever set up", { ...healthy, triage: { state: "off", message: "No model is set up." } }, "green", /up to date/],
-    ["the worst of several counts", { ...laneBad, ageMs: DESK_STALE_MS * 2 }, "red", /not been updated/],
-  ])("%s", (_name, input, light, reason) => {
-    const answer = deskStatus(input);
-    expect(answer.status).toBe(light);
-    expect(answer.reason).toMatch(reason);
-    expect(answer.checks.map((check) => check.id)).toEqual(["desk", "sources", "sorting"]);
-  });
-});
-
-function run(inputs: StatusInput[]) {
+function run(inputs: object[]) {
   let state = {};
   const lines: string[] = [];
   for (const input of inputs) {
-    const next = evaluate(deskStatus(input).checks, state);
+    const next = evaluate(input, state);
     state = next.state;
     lines.push(...next.alerts);
   }
@@ -52,54 +30,65 @@ function run(inputs: StatusInput[]) {
 
 describe("failure alerting (transition only)", () => {
   it("stays quiet while the desk is healthy", () => {
-    expect(run(Array.from({ length: STRIKES + 2 }, () => healthy)).lines).toEqual([]);
+    const { lines } = run(Array.from({ length: STRIKES + 2 }, () => healthy));
+    expect(lines).toEqual([]);
   });
 
-  it("alerts once after three consecutive bad looks, not every time", () => {
+  it("alerts once after three consecutive feed failures, not every probe", () => {
     const { lines } = run([feedBad, feedBad, feedBad, feedBad, feedBad]);
-    expect(lines).toHaveLength(1);
-    expect(lines[0]).toContain(`ALERT sources: ${FEED_FAIL_LIMIT + 1} of 118`);
+    expect(lines.filter((line) => line.includes("ALERT feeds"))).toHaveLength(1);
+    expect(lines[0]).toContain(String(FEED_FAIL_LIMIT + 2));
   });
 
   it("ignores a single blip", () => {
-    expect(run([feedBad, feedBad, healthy, feedBad, healthy]).lines).toEqual([]);
+    const { lines } = run([feedBad, feedBad, healthy, feedBad, healthy]);
+    expect(lines).toEqual([]);
   });
 
   it("alerts on a dead triage lane and says OK when it recovers", () => {
     const { lines } = run([laneBad, laneBad, laneBad, laneBad, healthy]);
-    expect(lines).toEqual([`ALERT sorting: ${laneBad.triage.message}`, "OK sorting: Claude is sorting headlines."]);
+    expect(lines[0]).toContain("ALERT triage");
+    expect(lines[1]).toContain("OK triage");
+    expect(lines).toHaveLength(2);
+  });
+
+  it("says why the cloud lane is down, also while the local model fills in", () => {
+    const filling = { ...healthy, triageError: "DeepSeek is out of credit. The local model is filling in." };
+    const { lines } = run([filling, filling, filling]);
+    expect(lines).toEqual(["ALERT triage: DeepSeek is out of credit. The local model is filling in."]);
   });
 
   it("alerts when the desk stops publishing, and says OK when it recovers", () => {
     const { lines } = run([deskStale, deskStale, deskStale, deskStale, healthy]);
-    expect(lines).toHaveLength(2);
-    expect(lines[0]).toContain("ALERT desk: The page has not been updated for 11 minutes");
+    expect(lines[0]).toContain("ALERT desk: no new snapshot for");
+    expect(lines[0]).toContain("phase fetching");
     expect(lines[1]).toContain("OK desk");
+    expect(lines).toHaveLength(2);
   });
 
-  it("stays quiet through a cold start, and alerts on a process that never warms", () => {
-    const booting: StatusInput = { ...healthy, warm: false, ageMs: null, upMs: 30_000 };
-    const never: StatusInput = { ...booting, upMs: 10 * 60_000 };
-    expect(run([booting, booting, healthy]).lines).toEqual([]);
+  it("stays quiet through a cold start that has not warmed yet", () => {
+    const booting = { ...healthy, deskWarm: false, deskAgeMs: null };
+    const { lines } = run([booting, booting, healthy]);
+    expect(lines).toEqual([]);
+  });
+
+  it("alerts on a process that never warms", () => {
+    const never = { ...healthy, deskWarm: false, deskAgeMs: null };
     const { lines } = run([never, never, never]);
     expect(lines).toHaveLength(1);
     expect(lines[0]).toContain("ALERT desk");
   });
 
-  it("alerts on sources and lane independently", () => {
-    const both: StatusInput = { ...feedBad, triage: laneBad.triage };
+  it("alerts on feeds and lane independently", () => {
+    const both = { ...feedBad, triageError: "timeout", triageClassified: 0 };
     const { lines } = run([both, both, both]);
-    expect(lines.some((line) => line.startsWith("ALERT sources"))).toBe(true);
-    expect(lines.some((line) => line.startsWith("ALERT sorting"))).toBe(true);
-  });
-
-  it("starts afresh from a state file an older version wrote", () => {
-    expect(evaluate(deskStatus(feedBad).checks, { feedStrikes: 9, feedAlert: true, sources: null }).alerts).toEqual([]);
+    expect(lines.some((line) => line.includes("ALERT feeds"))).toBe(true);
+    expect(lines.some((line) => line.includes("ALERT triage"))).toBe(true);
   });
 });
 
-describe("alert CLI runs when run on its own", () => {
-  it("writes the state file and stays quiet while the desk is healthy", async () => {
+describe("alert CLI runs when invoked by the supervisor (item 190)", () => {
+  it("writes the state file and stays quiet while both routes are healthy", async () => {
     const { execFile } = await import("node:child_process");
     const { createServer } = await import("node:http");
     const { existsSync, mkdtempSync, readFileSync, rmSync } = await import("node:fs");
@@ -110,8 +99,10 @@ describe("alert CLI runs when run on its own", () => {
     const body = (value: object) => JSON.stringify(value);
     const server = createServer((req, res) => {
       res.setHeader("content-type", "application/json");
-      if (req.url === "/api/status") {
-        res.end(body(deskStatus(healthy)));
+      if (req.url === "/api/health") {
+        res.end(body({ warm: true, ageMs: 30_000, phase: "settled", feedsOk: 127, feedsFailed: [] }));
+      } else if (req.url === "/api/triage/status") {
+        res.end(body({ error: null, classified: 12, model: "okkin-lite:latest" }));
       } else {
         res.statusCode = 404;
         res.end(body({ error: "not found" }));
@@ -132,7 +123,7 @@ describe("alert CLI runs when run on its own", () => {
       // A relative argv[1] used to skip main() entirely; the state file proves
       // the CLI body actually ran.
       expect(existsSync(stateFile)).toBe(true);
-      expect(JSON.parse(readFileSync(stateFile, "utf8"))).toMatchObject({ sources: { alerted: false }, sorting: { alerted: false } });
+      expect(JSON.parse(readFileSync(stateFile, "utf8"))).toMatchObject({ feedAlert: false, laneAlert: false });
       expect(out.trim()).toBe("");
     } finally {
       server.close();
