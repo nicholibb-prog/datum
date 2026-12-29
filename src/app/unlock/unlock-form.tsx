@@ -14,11 +14,23 @@ export function UnlockForm() {
   async function onSubmit(event: FormEvent) {
     event.preventDefault();
     setMessage("Checking the token.");
-    const response = await fetch("/api/session", {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({ token }),
-    });
+    let response: Response;
+    try {
+      response = await fetch("/api/session", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ token }),
+      });
+    } catch {
+      // A dropped connection used to leave the form on "Checking the token."
+      // forever with no way forward but a reload.
+      setMessage("Could not reach the desk. Check the connection and try again.");
+      return;
+    }
+    if (response.status === 429) {
+      setMessage("Too many attempts. Wait a minute.");
+      return;
+    }
     if (!response.ok) {
       setMessage("The token did not match.");
       return;

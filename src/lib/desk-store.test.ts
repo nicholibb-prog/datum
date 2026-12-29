@@ -9,6 +9,7 @@ import {
   resetDesk,
   trackFlight,
   WARM_MAX_AGE_MS,
+  type WarmSnapshot,
 } from "@/lib/desk-store";
 import { seedRawItems } from "@/lib/seed-fixture";
 import type { RawItem, Snapshot } from "@/lib/types";
@@ -32,6 +33,12 @@ async function fake(now: number, tag: string): Promise<Snapshot> {
     okkin: null,
     summaries: {},
   };
+}
+
+/** The read type says `snapshot` can be null (a joined publish resolves void). */
+function snapOf(read: WarmSnapshot): Snapshot {
+  if (!read.snapshot) throw new Error("expected a desk, joined a publish");
+  return read.snapshot;
 }
 
 describe("warm snapshot store", () => {
@@ -62,7 +69,7 @@ describe("warm snapshot store", () => {
       return fake(Date.now(), "slow");
     };
     const reads = await Promise.all(
-      Array.from({ length: 20 }, () => readDesk("live:1", () => build() as unknown as Snapshot)),
+      Array.from({ length: 20 }, () => readDesk("live:1", () => build())),
     );
     expect(builds).toBe(1);
     expect(new Set(reads.map((read) => read.snapshot)).size).toBe(1);
@@ -93,7 +100,7 @@ describe("warm snapshot store", () => {
     publishDesk("live:1", await fake(Date.now() - WARM_MAX_AGE_MS - 1_000, "old"));
     const next = await readDesk("live:2", build);
     expect(next.built).toBe(true);
-    expect(next.snapshot.revision).toBe("v1");
+    expect(snapOf(next).revision).toBe("v1");
     expect(builds).toBe(1);
     // After that build the desk is warm again.
     expect((await readDesk("live:2", build)).built).toBe(false);
@@ -114,14 +121,14 @@ describe("warm snapshot store", () => {
     const during = await readDesk("live:2", () => fake(Date.now(), "cold"));
     expect(during.built).toBe(false);
     expect(during.snapshot).toBe(first.snapshot);
-    expect(during.snapshot.revision).toBe("v1");
+    expect(snapOf(during).revision).toBe("v1");
     release();
     await flight;
     // The poller publishes what it built; the next read is warm again.
     publishDesk("live:2", await fake(Date.now(), "v2"));
     const after = await readDesk("live:2", () => fake(Date.now(), "cold"));
     expect(after.built).toBe(false);
-    expect(after.snapshot.revision).toBe("v2");
+    expect(snapOf(after).revision).toBe("v2");
   });
 
   it("clones firstSeen per build while reusing the clustering memo", async () => {

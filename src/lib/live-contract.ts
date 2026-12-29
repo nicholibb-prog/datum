@@ -1,7 +1,7 @@
 import type { GeoEvent, Snapshot } from "@/lib/types";
 
 /**
- * The rail target Nick asked for: at least 100 verified items per day. A floor,
+ * The rail target: at least 100 verified items per day. A floor,
  * not a cap: the rail carries every anchored 24 h row above this number.
  */
 export const RAIL_TARGET_PER_DAY = 100;
@@ -76,6 +76,10 @@ export function looksLikeSnapshot(value: unknown): value is Snapshot {
     Array.isArray(candidate.depth) &&
     Array.isArray(candidate.feeds) &&
     typeof candidate.revision === "string" &&
+    // The rail renders these two as stale/partial copy, so a truthy string or
+    // a missing flag must not pass as a shaped snapshot.
+    typeof candidate.stale === "boolean" &&
+    typeof candidate.partial === "boolean" &&
     (candidate.phase === "fetching" || candidate.phase === "settled")
   );
 }

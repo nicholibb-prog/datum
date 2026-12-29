@@ -15,8 +15,8 @@ const settle = () => new Promise((resolve) => setTimeout(resolve, 60));
 describe("journal path (geo6)", () => {
   it("defaults under the desk data dir, never /tmp", () => {
     delete process.env.DATUM_JOURNAL_FILE;
-    process.env.DATUM_DIR = "/home/oc/datum";
-    expect(journalPath()).toBe("/home/oc/datum/data/datum-journal.jsonl");
+    process.env.DATUM_DIR = "/srv/datum";
+    expect(journalPath()).toBe("/srv/datum/data/datum-journal.jsonl");
     process.env.DATUM_JOURNAL_FILE = "/var/x/j.jsonl";
     expect(journalPath()).toBe("/var/x/j.jsonl");
   });

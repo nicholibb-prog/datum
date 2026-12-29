@@ -1,8 +1,11 @@
+import { readFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 
 import { assemble, buildDesk } from "@/lib/assemble";
 import { DEPTH_WINDOW_MS, depthCount, depthPeers, inDepthWindow, mustSeeTier, type DepthSubject } from "@/lib/depth";
-import type { RawItem } from "@/lib/types";
+import { DEPTH_LIST_MAX, depthList, listedDomains, pointCopy, regionRows, sourceHref, trapTabIndex } from "@/components/nest";
+import type { EventSource, RawItem } from "@/lib/types";
 
 const NOW = Date.parse("2026-11-02T22:00:00.000Z");
 const DAY = 24 * 60 * 60 * 1000;
@@ -144,5 +147,93 @@ describe("must-see depth shell", () => {
     expect(titles).toContain("https://bbc.co.uk/news/articles/depth-3d");
     expect(titles).not.toContain("https://bbc.co.uk/news/articles/depth-8d");
     expect(built.rail.map((event) => event.url)).not.toContain("https://bbc.co.uk/news/articles/depth-3d");
+  });
+});
+
+describe("nest shell", () => {
+  const nestSource = readFileSync(fileURLToPath(new URL("../components/nest.tsx", import.meta.url)), "utf8");
+
+  it("traps Tab inside the dialog and wraps at both ends", () => {
+    expect(trapTabIndex(0, 3, false)).toBe(1);
+    expect(trapTabIndex(2, 3, false)).toBe(0);
+    expect(trapTabIndex(0, 3, true)).toBe(2);
+    expect(trapTabIndex(1, 3, true)).toBe(0);
+    // Focus was outside the dialog (e.g. the rail): the trap pulls it back in.
+    expect(trapTabIndex(-1, 3, false)).toBe(0);
+    expect(trapTabIndex(-1, 3, true)).toBe(2);
+    expect(trapTabIndex(0, 0, false)).toBe(-1);
+    // The component has to be modal and has to own the Tab key.
+    expect(nestSource).toMatch(/role="dialog"[^>]*aria-modal="true"/);
+    expect(nestSource).toContain('event.key !== "Tab"');
+    expect(nestSource).toContain("trapTabIndex(stops.indexOf(document.activeElement");
+  });
+
+  it("returns focus to the row that opened the shell when the stack empties", () => {
+    // W09b: the opener must be recorded before the mount effect moves focus to
+    // the Close button, and the unmount cleanup must put it back.
+    const recorded = nestSource.indexOf("opener.current = active");
+    const moved = nestSource.indexOf("backRef.current?.focus()");
+    expect(recorded).toBeGreaterThan(-1);
+    expect(moved).toBeGreaterThan(-1);
+    expect(recorded).toBeLessThan(moved);
+    expect(nestSource).toMatch(/return \(\) => \{[\s\S]*?target\.focus\(\)/);
+    // A row that a poll or filter removed cannot take focus; the rail's search
+    // field is the fallback, so closing never strands focus on <body>.
+    expect(nestSource).toContain("target.isConnected");
+    expect(nestSource).toMatch(/fallback[\s\S]*?fallback\.focus\(\)/);
+    // Body is not a trigger: focusing it would leave the reader nowhere.
+    expect(nestSource).toContain("active !== document.body");
+  });
+
+  it("never renders a source link with a non-http scheme", () => {    expect(sourceHref("javascript:alert(1)")).toBeNull();
+    expect(sourceHref("data:text/html,<b>x</b>")).toBeNull();
+    expect(sourceHref("//evil.example/story")).toBeNull();
+    expect(sourceHref("not a url")).toBeNull();
+    expect(sourceHref("https://www.bbc.co.uk/news/world-1")).toBe("https://bbc.co.uk/news/world-1");
+  });
+
+  it("counts the listed domains the seal gate counted, including wire links", () => {
+    const stamp = "2026-11-02T21:00:00.000Z";
+    const bbc: EventSource = { outlet: "BBC News", url: "https://www.bbc.co.uk/news/articles/a", seenAt: stamp, outletClass: "broadcaster" };
+    const wire: EventSource = { outlet: "Reuters", url: "https://news.google.com/rss/articles/b", seenAt: stamp, outletClass: "wire" };
+    const unlisted: EventSource = { outlet: "A Blog", url: "https://example.com/story", seenAt: stamp, outletClass: "local_press" };
+    expect(listedDomains({ sources: [bbc, wire] })).toBe(2);
+    expect(listedDomains({ sources: [bbc] })).toBe(1);
+    expect(listedDomains({ sources: [unlisted] })).toBe(0);
+  });
+
+  it("marks the country the globe click named, and says when it has no row", () => {
+    const events = [
+      { countryIso3: "DEU", mentionedIso3: [], mustSee: true },
+      { countryIso3: null, mentionedIso3: ["POL", "DEU"], mustSee: false },
+      { countryIso3: "FRA", mentionedIso3: [], mustSee: false },
+    ];
+    const rows = regionRows(events, "Europe", "FRA");
+    expect(rows[0]).toMatchObject({ iso: "DEU", count: 2, must: 1, focus: false });
+    expect(rows.filter((row) => row.focus).map((row) => row.iso)).toEqual(["FRA"]);
+    // A clicked country with no item in the window is not in the list at all,
+    // so the shell has to say so instead of leaving the click unanswered.
+    const missing = regionRows(events, "Europe", "ITA");
+    expect(missing.some((row) => row.focus)).toBe(false);
+    expect(missing.map((row) => row.iso)).not.toContain("ITA");
+    expect(regionRows(events, "Africa", "FRA")).toEqual([]);
+  });
+
+  it("says how many depth peers the 24-row cap hides", () => {
+    const peers = Array.from({ length: 30 }, (_, index) => `peer-${index}`);
+    const capped = depthList(peers);
+    expect(DEPTH_LIST_MAX).toBe(24);
+    expect(capped.shown).toHaveLength(24);
+    expect(capped.shown[0]).toBe("peer-0");
+    expect(capped.hidden).toBe(6);
+    expect(depthList(peers.slice(0, 3)).hidden).toBe(0);
+  });
+
+  it("never calls a dataset point missing, and never invents a place name", () => {
+    expect(pointCopy({ lat: 50.1, lon: 14.4, locationName: "Prague" })).toBe("Place string: Prague");
+    expect(pointCopy({ lat: 50.1, lon: 14.4, locationName: null })).toBe("Point on the globe. No place string.");
+    expect(pointCopy({ lat: null, lon: null, locationName: null })).toBe(
+      "No verified point. The country highlight is a name in the title.",
+    );
   });
 });

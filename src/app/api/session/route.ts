@@ -14,6 +14,22 @@ const ATTEMPT_LIMIT = 5;
 const ATTEMPT_WINDOW_MS = 60_000;
 const attempts = new Map<string, number[]>();
 
+/**
+ * Item 169b: the per-key counter keys on a caller-supplied address, so rotating
+ * `x-forwarded-for` would lift the ceiling entirely. A second, coarser budget
+ * over the whole process keeps the promise in item 169 true: a script guessing
+ * stays pointless, while one operator typing a token never sees it.
+ */
+const GLOBAL_LIMIT = ATTEMPT_LIMIT * 4;
+let globalAttempts: number[] = [];
+
+function underGlobalLimit(now: number): boolean {
+  globalAttempts = globalAttempts.filter((at) => now - at < ATTEMPT_WINDOW_MS);
+  if (globalAttempts.length >= GLOBAL_LIMIT) return false;
+  globalAttempts.push(now);
+  return true;
+}
+
 function clientKey(request: Request): string {
   const forwarded = (request.headers.get("x-forwarded-for") ?? "").split(",")[0]?.trim();
   return forwarded || request.headers.get("x-real-ip") || "loopback";
@@ -32,10 +48,27 @@ function underLimit(key: string, now: number): boolean {
 
 /** Item 180: only the desk's own page may mint a cookie. */
 function originOk(request: Request): boolean {
-  const port = new URL(request.url).port || "80";
+  const url = new URL(request.url);
+  const port = url.port || (url.protocol === "https:" ? "443" : "80");
   // Item 174: with DASH_TOKEN set, a browser page always sends Sec-Fetch-Site,
   // so a request without it is not the desk's own page.
-  return sameOriginRequest(request.headers, port, Boolean((process.env.DASH_TOKEN ?? "").trim()));
+  if (sameOriginRequest(request.headers, port, true)) return true;
+  // Item 180b: the desk may bind a non-loopback host once DASH_TOKEN is set,
+  // and the browser there sends the origin the operator typed -- not a loopback
+  // literal. Same origin means the Origin's host and port equal the Host this
+  // request arrived on (or the one a trusted proxy forwarded). A cross-site page
+  // cannot forge Origin, and the token is still required to mint the cookie.
+  const origin = request.headers.get("origin");
+  if (!origin || origin === "null") return false;
+  let parsed: URL;
+  try {
+    parsed = new URL(origin);
+  } catch {
+    return false;
+  }
+  const forwarded = (request.headers.get("x-forwarded-host") ?? "").split(",")[0]?.trim();
+  const host = (forwarded || request.headers.get("host") || "").trim().toLowerCase();
+  return host !== "" && parsed.host.toLowerCase() === host;
 }
 
 /** Item 173: mark the cookie Secure behind TLS, not only under NODE_ENV. */
@@ -50,12 +83,15 @@ export async function POST(request: Request) {
   if (!originOk(request)) return NextResponse.json(REJECTED, { status: 401 });
   const key = clientKey(request);
   const now = Date.now();
-  if (!underLimit(key, now)) {
+  if (!underLimit(key, now) || !underGlobalLimit(now)) {
     console.error(`datum unlock rejected: ${ATTEMPT_LIMIT} attempts in ${ATTEMPT_WINDOW_MS / 1000}s`);
     return NextResponse.json({ error: "Too many attempts. Wait a minute." }, { status: 429, headers: { "retry-after": "60" } });
   }
-  const body = (await request.json().catch(() => null)) as { token?: string } | null;
-  const given = body?.token ?? "";
+  const body = (await request.json().catch(() => null)) as { token?: unknown } | null;
+  // A non-string token is a malformed body, not a crash: hash only text, and
+  // trim it because the configured value is trimmed, so whitespace can never be
+  // part of a valid token (a pasted trailing newline must still unlock).
+  const given = typeof body?.token === "string" ? body.token.trim() : "";
   if (!safeEqual(given, configured)) {
     return NextResponse.json(REJECTED, { status: 401 });
   }

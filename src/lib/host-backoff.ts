@@ -13,11 +13,14 @@ export function parseRetryAfter(header: string | null, now: number): number | nu
   if (/^\d+(\.\d+)?$/.test(trimmed)) {
     const seconds = Number(trimmed);
     if (!Number.isFinite(seconds) || seconds < 0) return null;
-    return Math.round(seconds * 1000);
+    // T01r2-2: a server may send any number, and `999999999` is a legal
+    // header. Honouring it literally would wedge the host for ~31.7 years, so
+    // the header is a hint inside our ceiling, never an override of it.
+    return Math.min(MAX_BACKOFF_MS, Math.round(seconds * 1000));
   }
   const date = Date.parse(trimmed);
   if (Number.isNaN(date)) return null;
-  return Math.max(0, date - now);
+  return Math.min(MAX_BACKOFF_MS, Math.max(0, date - now));
 }
 
 export function noteHostBlock(prev: HostBackoff | undefined, now: number, retryAfterMs: number | null): HostBackoff {

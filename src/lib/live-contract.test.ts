@@ -100,4 +100,12 @@ describe("looksLikeSnapshot", () => {
     expect(looksLikeSnapshot({ error: "boom" })).toBe(false);
     expect(looksLikeSnapshot({ ...base, phase: "broken" })).toBe(false);
   });
+
+  it("rejects stale/partial flags that are not booleans", () => {
+    // The rail prints these as stale/partial copy, so a truthy string must not
+    // pass as a shaped snapshot and paint an outage that is not there.
+    expect(looksLikeSnapshot({ ...base, stale: "no" })).toBe(false);
+    expect(looksLikeSnapshot({ ...base, partial: 1 })).toBe(false);
+    expect(looksLikeSnapshot({ ...base, stale: undefined })).toBe(false);
+  });
 });

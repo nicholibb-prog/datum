@@ -27,6 +27,12 @@ export default function RootLayout({ children }: { children: ReactNode }) {
   return (
     <html lang="en" className={`${display.variable} ${body.variable} dark h-full antialiased`}>
       <body className="min-h-full">
+        {/* R05: first Tab stop. The rail is the desk's reading surface; the
+            globe and masthead are optional context. It stays hidden until
+            focused, then lands on <aside id="rail" tabIndex={-1}>. */}
+        <a className="skip-link" href="#rail">
+          Skip to the rail
+        </a>
         <TooltipProvider>{children}</TooltipProvider>
       </body>
     </html>

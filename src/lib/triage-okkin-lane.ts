@@ -107,6 +107,28 @@ export async function laneModels(env: Env = process.env, doFetch: typeof fetch =
   }
 }
 
+/**
+ * t2799u: free the GPU the moment a local pass ends. Ollama unloads a model
+ * when it is sent keep_alive 0 with no prompt; a failure here is harmless (the
+ * short per-batch keep_alive unloads it a few seconds later anyway).
+ */
+export async function unloadModel(model: string, env: Env = process.env, doFetch: typeof fetch = fetch): Promise<boolean> {
+  try {
+    const url = `${resolveOllamaOrigin(env)}/api/generate`;
+    if (!model || !isLocalRequest(url)) return false;
+    const response = await doFetch(url, {
+      method: "POST",
+      headers: { accept: "application/json", "content-type": "application/json" },
+      body: JSON.stringify({ model, prompt: "", keep_alive: 0, stream: false }),
+      redirect: "error",
+      signal: AbortSignal.timeout(5_000),
+    });
+    return response.ok;
+  } catch {
+    return false;
+  }
+}
+
 export type LaneBatchResult =
   | { ok: true; decisions: Map<string, LaneDecision>; tookMs: number }
   | { ok: false; error: string };

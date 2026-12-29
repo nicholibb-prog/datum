@@ -12,18 +12,6 @@ const KEY = "__datumSplit";
 
 type Global = typeof globalThis & { [KEY]?: SplitStoreShape };
 
-export function entryKey(id: string): string {
-  let text = id.toLowerCase();
-  let scale = 0;
-  while (scale < 2) {
-    const match = /^(.*?)(\d+)$/.exec(text);
-    if (!match || match[1].length === 0) break;
-    text = match[1];
-    scale += 1;
-  }
-  return scale > 0 ? `s:${text}#${scale}` : id;
-}
-
 /** Retry list: every waiting id, oldest first, none dropped. */
 export function queuedItems(): { id: string; title: string; outlet: string }[] {
   const queue = splitBag().queue;

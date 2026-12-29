@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { POST } from "@/app/api/session/route";
 
@@ -70,5 +70,61 @@ describe("POST /api/session (item 180/169/173)", () => {
     delete process.env.DASH_TOKEN;
     const response = await POST(unlock({}, { "x-forwarded-for": "10.0.0.5" }));
     expect(await response.json()).toEqual({ ok: true, mode: "local" });
+  });
+
+  it("mints a cookie for the desk's own page on a non-loopback bind", async () => {
+    // README: a non-loopback BIND_HOST is allowed once DASH_TOKEN is set, so the
+    // operator unlocks from that host too. The origin is not a loopback literal
+    // there; it is whatever host the browser typed, which is this request's Host.
+    const host = "10.0.0.5:43123";
+    const same = new Request(`http://${host}/api/session`, {
+      method: "POST",
+      headers: { host, origin: `http://${host}`, "content-type": "application/json", "x-forwarded-for": "10.0.0.6" },
+      body: JSON.stringify({ token: TOKEN }),
+    });
+    const response = await POST(same);
+    expect(response.status).toBe(200);
+    expect(response.headers.get("set-cookie") ?? "").toContain("datum_session=");
+
+    // A page on another host is still refused, with the same 401 body.
+    const cross = await POST(
+      new Request(`http://${host}/api/session`, {
+        method: "POST",
+        headers: { host, origin: "http://evil.example", "content-type": "application/json", "x-forwarded-for": "10.0.0.7" },
+        body: JSON.stringify({ token: TOKEN }),
+      }),
+    );
+    expect(cross.status).toBe(401);
+    expect(cross.headers.get("set-cookie")).toBeNull();
+  });
+
+  it("answers a token that is not a string with 401, not a crash", async () => {
+    for (const token of [12345, null, { value: TOKEN }, [TOKEN], true]) {
+      const response = await POST(unlock({ token }, { "x-forwarded-for": "10.0.1.1" }));
+      expect(response.status, JSON.stringify(token)).toBe(401);
+      expect(await response.json()).toEqual({ error: "The token did not match." });
+    }
+  });
+
+  it("accepts the configured token with surrounding whitespace", async () => {
+    // The configured value is trimmed, so whitespace can never be part of a
+    // valid token; a paste that carries a trailing newline must still unlock.
+    const response = await POST(unlock({ token: `  ${TOKEN}\n` }, { "x-forwarded-for": "10.0.1.2" }));
+    expect(response.status).toBe(200);
+    expect(response.headers.get("set-cookie") ?? "").toContain("datum_session=");
+  });
+
+  it("caps total attempts even when the caller rotates x-forwarded-for", async () => {
+    // A fresh module gets fresh counters, so this does not disturb the tests
+    // above. Five a minute per key is pointless if the key is caller-supplied.
+    vi.resetModules();
+    const { POST: freshPost } = await import("@/app/api/session/route");
+    const statuses: number[] = [];
+    for (let attempt = 0; attempt < 25; attempt += 1) {
+      const response = await freshPost(unlock({ token: "wrong" }, { "x-forwarded-for": `10.9.0.${attempt}` }));
+      statuses.push(response.status);
+    }
+    expect(statuses.slice(0, 20)).toEqual(Array.from({ length: 20 }, () => 401));
+    expect(statuses.slice(20)).toEqual(Array.from({ length: 5 }, () => 429));
   });
 });

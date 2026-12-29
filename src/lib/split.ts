@@ -12,7 +12,7 @@
  * drop an item: the item stays in the queue and is retried on the next pass,
  * so once Okkin is reachable again the backlog drains itself.
  */
-import { classifyBatched, classifyOne, installedModels, isLocalRequest, okkinCooldownMs, pickModel, triagePrompt, UNCLASSIFIED, type Triage } from "@/lib/okkin";
+import { classifyBatched, classifyOne, installedModels, isLocalRequest, okkinCooldownMs, pickModel, UNCLASSIFIED, type Triage } from "@/lib/okkin";
 import { routeIntent } from "@/lib/route-intent";
 import { splitBag } from "@/lib/split-calls";
 import { recordCall, recordQueued, type Classifier, type RouteReason } from "@/lib/split-store";
@@ -99,10 +99,6 @@ export function okkinReachable(env: Env = process.env): boolean {
 export function okkinPausedReason(env: Env = process.env): string | null {
   if (okkinReachable(env)) return null;
   return `Okkin is paused or unreachable (OLLAMA_HOST=${(env.OLLAMA_HOST ?? "").trim() || "unset"}); items stay queued and are retried`;
-}
-
-export function dsPrompt(item: SplitItem): string {
-  return triagePrompt(item.title, item.outlet);
 }
 
 export interface SplitOptions {

@@ -11,7 +11,6 @@
 
 export const FAST_INTERVAL_MS = 60_000;
 export const FAST_MAX_MS = 120_000;
-export const SLOW_INTERVAL_MS = 300_000;
 /**
  * t2468: nothing polls slower than this. The slow lane used to be capped at
  * 300 s, so 102 of 125 feeds added up to 5 min to every story's lag before the
@@ -21,8 +20,6 @@ export const SLOW_INTERVAL_MS = 300_000;
 export const SLOW_MIN_INTERVAL_MS = 120_000;
 /** Per-host gap between two requests to the same host. */
 export const HOST_GAP_MS = 1_000;
-/** @deprecated older builds used 10-minute wires; kept for comparison. */
-export const SUCCESS_INTERVAL_MS = 300_000;
 
 /** The slice of Feed the cadence needs (keeps this module free of imports). */
 export interface CadenceFeed {

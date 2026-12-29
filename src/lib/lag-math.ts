@@ -59,7 +59,7 @@ export interface FreshnessReport {
 
 export const LAG_30M_MS = 30 * 60_000;
 export const LAG_24H_MS = 24 * 60 * 60_000;
-/** t2456u: Nick's goal is p95 under 20 minutes (was 5 min until t2456u). */
+/** t2456u: the goal is p95 under 20 minutes (was 5 min until t2456u). */
 export const P95_GOAL_MS = 20 * 60_000;
 /** Beyond this publish-to-shown lag a row is first-poll backlog, not fresh news. */
 export const BACKLOG_MS = 30 * 60_000;

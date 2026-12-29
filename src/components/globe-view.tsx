@@ -2,11 +2,13 @@
 
 import dynamic from "next/dynamic";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import type { PointerEvent as ReactPointerEvent } from "react";
 
 import { GlobeBoundary } from "@/components/globe-boundary";
 import { Button } from "@/components/ui/button";
-import { indexByFeature, stackPoints, usablePoint } from "@/lib/globe-points";
-import { CAMERA_KEY, cameraToStore, parseCamera } from "@/lib/globe-camera";
+import { indexByFeature, pinShortlist, stackPoints, usablePoint } from "@/lib/globe-points";
+import { isTap, pickPinId } from "@/lib/globe-pick";
+import { CAMERA_KEY, cameraResetMs, cameraToStore, parseCamera } from "@/lib/globe-camera";
 import { countryShapes } from "@/lib/countries";
 import {
   GLOBE_ATMOSPHERE_ALTITUDE,
@@ -18,7 +20,7 @@ import {
   globeView,
 } from "@/lib/globe-motion";
 import { PALETTE, rgba } from "@/lib/palette";
-import { probeWebgl } from "@/lib/webgl";
+import { applyPixelRatio, probeWebgl, resetWebglProbe, type WebglSupport } from "@/lib/webgl";
 import type { GlobeMethods } from "react-globe.gl";
 
 // The globe.gl bundle touches window and WebGL, so it is client-only. The
@@ -126,7 +128,11 @@ export function GlobeView({ marked, points, onCountry, onPoint }: GlobeViewProps
   // component never paints a loader it cannot yet justify and never sets state
   // from an effect. The server render reports "unknown" and paints a placeholder.
   // (See the probe effect below: the initial state must match the server.)
-  const [support, setSupport] = useState<"unknown" | "webgl2" | "webgl" | "none">("unknown");
+  const [support, setSupport] = useState<WebglSupport>("unknown");
+  const canDraw = support === "webgl2" || support === "webgl";
+  // The chunk is async, so a ref to the globe does not exist on the commit that
+  // flips `support`. Framing and pixel-ratio work wait for this flag.
+  const [ready, setReady] = useState(false);
 
   // The probe must run after mount. Running it inside useState() would give the
   // client a different first render than the server ("unknown"), and React 19
@@ -141,6 +147,14 @@ export function GlobeView({ marked, points, onCountry, onPoint }: GlobeViewProps
       setSupport((prev) => (prev === detected ? prev : detected));
     });
     return () => window.cancelAnimationFrame(frame);
+  }, []);
+
+  // A refused context ("blocked") is not cached by the probe, so the panel can
+  // try again without reloading the whole desk.
+  const retrySupport = useCallback(() => {
+    resetWebglProbe();
+    const detected = probeWebgl();
+    setSupport((prev) => (prev === detected ? prev : detected));
   }, []);
 
   // Item 105: the 1.9 MB three.js chunk was requested on hydration. Idle first.
@@ -180,28 +194,54 @@ export function GlobeView({ marked, points, onCountry, onPoint }: GlobeViewProps
   // actually changes (t2469). globe.gl keeps its own renderer size, so a panel
   // change must move the view too; an unchanged box must not.
   useEffect(() => {
-    if (size.width === 0 || support === "none") return;
-    // The globe is not mounted yet: onGlobeReady owns the first framing, so do
-    // not spend the fit sentinel on a slot that has no camera to move.
+    if (!ready || size.width === 0 || !canDraw) return;
     if (!globeRef.current) return;
     if (fitted.current === fitKey) return;
-    fitted.current = fitKey;
     const frame = window.requestAnimationFrame(() => {
       const methods = globeRef.current;
       if (!methods) return;
+      // Spend the sentinel only once the frame has run: a frame cancelled by the
+      // next resize used to mark a box fitted that never was.
+      fitted.current = fitKey;
       const current = methods.pointOfView();
       // A resize keeps the frame close to true scale instead of drifting out.
       methods.pointOfView({ lat: current.lat, lng: current.lng, altitude: clampAltitude(current.altitude) }, 0);
     });
     return () => window.cancelAnimationFrame(frame);
-  }, [size, support, fitKey]);
+  }, [ready, size, canDraw, fitKey]);
+
+  // three-render-objects sets the device pixel ratio once, when it builds the
+  // renderer, and never refreshes it: a window dragged from a 1x panel to a 2x
+  // one kept painting at the old ratio. A resolution query re-fires per change.
+  useEffect(() => {
+    if (!ready || !canDraw) return;
+    const renderer = globeRef.current?.renderer();
+    if (!renderer) return;
+    let query: MediaQueryList | null = null;
+    function apply() {
+      applyPixelRatio(renderer, window.devicePixelRatio);
+    }
+    function onChange() {
+      apply();
+      watch();
+    }
+    function watch() {
+      query?.removeEventListener("change", onChange);
+      query = window.matchMedia(`(resolution: ${window.devicePixelRatio}dppx)`);
+      query.addEventListener("change", onChange);
+    }
+    apply();
+    watch();
+    return () => query?.removeEventListener("change", onChange);
+  }, [ready, canDraw]);
 
   const resetView = useCallback(() => {
     const methods = globeRef.current;
     if (!methods) return;
-    methods.pointOfView(globeView(), 700);
+    const reduced = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    methods.pointOfView(globeView(), cameraResetMs(reduced));
     const controls = methods.controls() as Controls | undefined;
-    if (controls) controls.autoRotate = globeAutoRotate(window.matchMedia("(prefers-reduced-motion: reduce)").matches);
+    if (controls) controls.autoRotate = globeAutoRotate(reduced);
     try {
       window.sessionStorage.removeItem(CAMERA_KEY);
     } catch {
@@ -221,9 +261,29 @@ export function GlobeView({ marked, points, onCountry, onPoint }: GlobeViewProps
     }
   }, []);
 
-  const onPointerDown = useCallback(() => {
+  // W04: globe.gl emits a click on the pointerup that ends a drag, so a turn
+  // that stops over a country used to open that shell. Record where the press
+  // started; a release beyond the tap slop is a rotation, not a click.
+  const pressAt = useRef<{ x: number; y: number } | null>(null);
+  const dragged = useRef(false);
+  const onPointerDown = useCallback((event: ReactPointerEvent<HTMLDivElement>) => {
+    pressAt.current = { x: event.clientX, y: event.clientY };
+    dragged.current = false;
     const controls = globeRef.current?.controls() as Controls | undefined;
     if (controls) controls.autoRotate = false;
+  }, []);
+  const onPointerUp = useCallback(
+    (event: ReactPointerEvent<HTMLDivElement>) => {
+      dragged.current = !isTap(pressAt.current, { x: event.clientX, y: event.clientY });
+      persistView();
+    },
+    [persistView],
+  );
+  /** True once, for the click that closes a rotation: that click opens nothing. */
+  const swallowDragClick = useCallback(() => {
+    if (!dragged.current) return false;
+    dragged.current = false;
+    return true;
   }, []);
 
   // Item 107: stable accessors, so the 1 Hz clock does not re-colour 177 polygons.
@@ -243,72 +303,127 @@ export function GlobeView({ marked, points, onCountry, onPoint }: GlobeViewProps
   );
   const handleCountry = useCallback(
     (polygon: object) => {
+      if (swallowDragClick()) return;
       const entry = byFeature.get(polygon);
       if (!entry) return;
       onCountry(entry.iso3, entry.name);
     },
-    [byFeature, onCountry],
+    [byFeature, onCountry, swallowDragClick],
   );
+  // W04: a cluster opens its must-see member first (globe-points.stackPick's
+  // policy); the render buffer only carries ids, so the flag comes from the
+  // points prop. Clicking the dot and clicking its keyboard chip now agree.
+  const mustById = useMemo(() => {
+    const map: Record<string, boolean> = {};
+    for (const point of points) map[point.id] = point.mustSee;
+    return map;
+  }, [points]);
   const handlePoint = useCallback(
     (entry: object) => {
+      if (swallowDragClick()) return;
       const ids = (entry as { ids?: string[] }).ids ?? [(entry as { id: string }).id];
-      onPoint(ids[0]);
+      const id = pickPinId(ids, mustById);
+      if (id) onPoint(id);
     },
-    [onPoint],
+    [mustById, onPoint, swallowDragClick],
   );
 
   // Items 106/116: attach the context-loss listeners and restore the stored
   // camera on ready. globe.gl exposes its renderer only after mount.
   const detach = useRef<() => void>(() => undefined);
+  // W03b: globe.gl fires onGlobeReady exactly once, and it can fire from the
+  // globe layer's first update, which runs before React has attached this
+  // component's imperative ref (measured with a cold load: ref=false on 4 of 5
+  // runs). The body below then returned at the guard and never ran again, so
+  // the sphere kept globe.gl's default framing, the stored camera was ignored,
+  // the context-loss listeners were never attached and auto-rotation never
+  // started. Retry on the next frames until the ref answers, then run the body
+  // once; the texture path and the layer path cannot both claim it.
+  const alive = useRef(true);
+  const handledReady = useRef(false);
+  const retryTimer = useRef(0);
+  const runRef = useRef<() => void>(() => undefined);
   const onGlobeReady = useCallback(() => {
-    const methods = globeRef.current;
-    if (!methods) return;
-    const controls = methods.controls() as Controls | undefined;
-    if (controls) {
-      const reduced = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-      controls.autoRotate = globeAutoRotate(reduced);
-      controls.autoRotateSpeed = 0.35;
-      controls.enableZoom = true;
-      // OrbitControls bounds are camera *distances*, and globe.gl's altitude is
-      // a multiple of the globe radius above the surface: distance = R * (1 +
-      // altitude) (`getCoords`). globe.gl opens at altitude 2.5, i.e. 3.5R, so
-      // bounding the distance at 3.2R made the controls clamp the opening view
-      // to altitude 2.2 — the small first-paint globe — while "Reset view" ran
-      // after that clamp and looked right. Both bounds are in altitude terms.
-      const radius = methods.getGlobeRadius();
-      controls.minDistance = radius * (1 + GLOBE_MIN_ALTITUDE);
-      controls.maxDistance = radius * (1 + GLOBE_MAX_ALTITUDE);
-    }
-    // Item 116: a stored camera wins over the default framing; a malformed one
-    // falls back to it. The fit effect only clamps altitude, so it stays put.
-    let stored = null;
-    try {
-      stored = parseCamera(window.sessionStorage.getItem(CAMERA_KEY));
-    } catch {
-      stored = null;
-    }
-    // True-scale framing: the sphere fills the slot instead of floating as a
-    // marble at altitude 2.45, which is what Nick saw.
-    methods.pointOfView(stored ?? globeView(), 0);
+    let tries = 0;
+    const run = () => {
+      if (!alive.current || handledReady.current) return;
+      const methods = globeRef.current;
+      if (!methods || !methods.controls()) {
+        if (++tries < 600) retryTimer.current = window.setTimeout(run, 16);
+        return;
+      }
+      handledReady.current = true;
+      const controls = methods.controls() as Controls | undefined;
+      if (controls) {
+        const reduced = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+        controls.autoRotate = globeAutoRotate(reduced);
+        controls.autoRotateSpeed = 0.35;
+        controls.enableZoom = true;
+        // OrbitControls bounds are camera *distances*, and globe.gl's altitude is
+        // a multiple of the globe radius above the surface: distance = R * (1 +
+        // altitude) (`getCoords`). globe.gl opens at altitude 2.5, i.e. 3.5R, so
+        // bounding the distance at 3.2R made the controls clamp the opening view
+        // to altitude 2.2 — the small first-paint globe — while "Reset view" ran
+        // after that clamp and looked right. Both bounds are in altitude terms.
+        const radius = methods.getGlobeRadius();
+        controls.minDistance = radius * (1 + GLOBE_MIN_ALTITUDE);
+        controls.maxDistance = radius * (1 + GLOBE_MAX_ALTITUDE);
+      }
+      // Item 116: a stored camera wins over the default framing; a malformed one
+      // falls back to it. The fit effect only clamps altitude, so it stays put.
+      let stored = null;
+      try {
+        stored = parseCamera(window.sessionStorage.getItem(CAMERA_KEY));
+      } catch {
+        stored = null;
+      }
+      // True-scale framing: the sphere fills the slot instead of floating as a
+      // marble at altitude 2.45.
+      methods.pointOfView(stored ?? globeView(), 0);
+      setReady(true);
 
-    const canvas = methods.renderer()?.domElement as HTMLCanvasElement | null;
-    if (!canvas) return;
-    const wasLost = () => setLost(true);
-    const restored = () => setLost(false);
-    canvas.addEventListener("webglcontextlost", wasLost, false);
-    canvas.addEventListener("webglcontextrestored", restored, false);
-    detach.current = () => {
-      canvas.removeEventListener("webglcontextlost", wasLost);
-      canvas.removeEventListener("webglcontextrestored", restored);
+      const canvas = methods.renderer()?.domElement as HTMLCanvasElement | null;
+      if (!canvas) return;
+      // G11: preventDefault is what makes the loss recoverable. Without it the
+      // browser never fires `webglcontextrestored`, so `restoreContext()` is a
+      // no-op and the banner stays up forever — the sphere was lost for the
+      // life of the tab. The event is cancelable only for this purpose.
+      const wasLost = (event: Event) => {
+        event.preventDefault();
+        setLost(true);
+      };
+      const restored = () => setLost(false);
+      canvas.addEventListener("webglcontextlost", wasLost, false);
+      canvas.addEventListener("webglcontextrestored", restored, false);
+      detach.current = () => {
+        canvas.removeEventListener("webglcontextlost", wasLost);
+        canvas.removeEventListener("webglcontextrestored", restored);
+      };
+    };
+    runRef.current = run;
+    run();
+  }, []);
+  useEffect(() => {
+    // React's development StrictMode runs this cleanup once between the two
+    // mount passes, so the flag has to be re-armed here, not only initialised.
+    // The ready body is re-armed too: the first pass may already have attached
+    // the context-loss listeners, and the cleanup above detached them. Without
+    // this the dev build loses WebGL context recovery until a reload.
+    alive.current = true;
+    handledReady.current = false;
+    retryTimer.current = window.setTimeout(() => runRef.current(), 16);
+    return () => {
+      alive.current = false;
+      window.clearTimeout(retryTimer.current);
+      detach.current();
     };
   }, []);
-  useEffect(() => () => detach.current(), []);
 
   const globeLabel = `${Object.keys(marked).length} countries highlighted, ${stacked.length} located ${stacked.length === 1 ? "place" : "places"}`;
-  const pins = stacked.slice(0, PIN_LIMIT);
+  const pins = pinShortlist(stacked, PIN_LIMIT);
   const hiddenPins = stacked.length - pins.length;
 
-  if (support === "none") {
+  if (support === "none" || support === "blocked") {
     const markedRows = Object.entries(marked)
       .sort((a, b) => (a[1] === b[1] ? a[0].localeCompare(b[0]) : a[1] === "must" ? -1 : 1));
     const core = markedRows.slice(0, 24);
@@ -316,12 +431,20 @@ export function GlobeView({ marked, points, onCountry, onPoint }: GlobeViewProps
     // Djibouti before the numeric fix) used to vanish from the fallback list
     // because its name resolved to the bare code; keep every mark visible.
     const rest = markedRows.slice(24).map(([iso3]) => byIso3.get(iso3)?.name ?? iso3);
+    // role="group", not "img": the country buttons below are the pointer-free
+    // path into the desk and role="img" hides every descendant from a reader.
     return (
-      <div ref={box} className="globe-slot globe-fallback" role="img" aria-label="Country highlights without WebGL">
+      <div ref={box} className="globe-slot globe-fallback" role="group" aria-label="Country highlights without a sphere">
         <p className="globe-note">
-          This browser has no WebGL, so the sphere cannot draw. The rail on the right still carries every item, and each
-          row nests into its region, country, and record.
+          {support === "blocked"
+            ? "The browser refused a graphics context, so the sphere cannot draw this time. The rail on the right still carries every item, and each row nests into its region, country, and record."
+            : "This browser has no WebGL, so the sphere cannot draw. The rail on the right still carries every item, and each row nests into its region, country, and record."}
         </p>
+        {support === "blocked" ? (
+          <Button type="button" variant="outline" onClick={retrySupport}>
+            Try the sphere again
+          </Button>
+        ) : null}
         <ul className="fallback-countries">
           {core.map(([iso3, mark]) => {
             const name = byIso3.get(iso3)?.name ?? iso3;
@@ -340,17 +463,17 @@ export function GlobeView({ marked, points, onCountry, onPoint }: GlobeViewProps
             {rest.length} more marked: {rest.join(", ")}
           </p>
         ) : null}
-        {Object.keys(marked).length === 0 ? <p className="globe-note">{points.length} located items, no country mark yet.</p> : null}
+        {Object.keys(marked).length === 0 ? <p className="globe-note">{stacked.length} located items, no country mark yet.</p> : null}
       </div>
     );
   }
 
   return (
-    <div ref={box} className="globe-slot" data-webgl={support} onPointerDown={onPointerDown} onPointerUp={persistView}>
+    <div ref={box} className="globe-slot" data-webgl={support} onPointerDown={onPointerDown} onPointerUp={onPointerUp}>
       {/* Item 111: the canvas is opaque to assistive tech. The label summarises
           it; the lists are siblings, because role="img" hides descendants. */}
       <div className="globe-inner" role="img" aria-label={globeLabel}>
-      {wantGlobe && hasBox && size.width > 0 && support !== "unknown" ? (
+      {wantGlobe && hasBox && size.width > 0 && canDraw ? (
         <GlobeBoundary>
           <Globe
             ref={globeRef}
@@ -399,15 +522,15 @@ export function GlobeView({ marked, points, onCountry, onPoint }: GlobeViewProps
         </div>
       ) : null}
       <div className="globe-actions">
-        <button type="button" onClick={resetView} title="Return the sphere to its first framing">
+        <button type="button" className="globe-reset" onClick={resetView} title="Return the sphere to its first framing">
           Reset view
         </button>
       </div>
       {/* Item 112: the pins were pointer-only. These chips are the same clusters. */}
       {pins.length > 0 ? (
-        <div className="globe-pins" aria-label="Located places">
+        <div className="globe-pins" role="group" aria-label="Located places">
           {pins.map((entry) => (
-            <button key={entry.x.id} type="button" data-must={entry.mustSee || undefined} onClick={() => onPoint(entry.x.id)}>
+            <button key={entry.x.id} type="button" data-must={entry.mustSee || undefined} onClick={() => { const id = pickPinId(entry.ids, mustById); if (id) onPoint(id); }}>
               {entry.x.label}
               {entry.count > 1 ? ` · ${entry.count}` : ""}
             </button>

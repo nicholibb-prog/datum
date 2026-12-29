@@ -1,4 +1,4 @@
-import { XMLParser } from "fast-xml-parser";
+import { XMLParser, XMLValidator } from "fast-xml-parser";
 
 import { titleMatchesMaterial } from "@/lib/must-see";
 import { sanitizeTitle } from "@/lib/sanitize";
@@ -133,6 +133,29 @@ function rowsFromXml(xml: string): { title: string; url: string; when: string; c
  * newest MAX_ROWS and says how many it dropped.
  */
 export const MAX_ROWS = 1_000;
+
+/**
+ * X02-2: a 200 is only a poll when its body is the feed document we asked for.
+ * An empty body, a cut connection or a CDN error page used to parse as zero
+ * rows and wipe the items a feed had already kept (SPEC:34). Returns the named
+ * problem, or null when the body is readable. A well-formed feed with an empty
+ * channel is readable: zero rows there is real news, not a failed poll.
+ */
+export function feedBodyProblem(feed: Feed, body: string): string | null {
+  if (!body.trim()) return "empty body";
+  // JSON kinds throw on a cut body, so their parse already fails the poll.
+  if (feed.kind === "usgs" || feed.kind === "gdacs" || feed.kind === "federal") return null;
+  if (XMLValidator.validate(body) !== true) return "unreadable body";
+  let doc: Record<string, unknown>;
+  try {
+    doc = parser.parse(body) as Record<string, unknown>;
+  } catch {
+    return "unreadable body";
+  }
+  const rss = doc.rss as { channel?: unknown } | undefined;
+  const feedShape = rss?.channel ?? doc["rdf:RDF"] ?? doc.feed ?? doc["atom:feed"];
+  return feedShape ? null : "unreadable body";
+}
 
 export function parseFeedDocument(feed: Feed, body: string, now: number): RawItem[] {
   if (feed.kind === "usgs") return parseUsgs(feed, body);

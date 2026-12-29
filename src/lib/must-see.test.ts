@@ -1,8 +1,10 @@
 import { describe, expect, it } from "vitest";
 
 import { reasonsFromTitle, sealFacts } from "@/lib/must-see";
-import { assemble } from "@/lib/assemble";
-import type { RawItem } from "@/lib/types";
+import { assemble, buildDesk } from "@/lib/assemble";
+import { eventId } from "@/lib/drop-log";
+import { canonicalUrl } from "@/lib/url";
+import type { Classification, RawItem } from "@/lib/types";
 
 const NOW = Date.parse("2026-11-02T22:00:00.000Z");
 
@@ -48,6 +50,29 @@ describe("material rules", () => {
     expect(paired[0]?.corroboration).toBe("multi");
   });
 
+  it("seals a mass-casualty hazard the way it seals a mass-casualty quake", async () => {
+    const title = "Flood kills 40 people in Sudan as the army rescues residents";
+    expect(reasonsFromTitle(title)).toContain("mass_casualty_disaster");
+    const alone = await assemble([item({ title, url: "https://www.bbc.co.uk/news/articles/flood-one" })], [], NOW);
+    expect(alone[0]?.mustSee).toBe(false);
+    const paired = await assemble(
+      [
+        item({ title, url: "https://www.bbc.co.uk/news/articles/flood-one" }),
+        item({
+          title,
+          url: "https://www.theguardian.com/world/2026/nov/02/flood",
+          outlet: "The Guardian",
+          outletClass: "local_press",
+        }),
+      ],
+      [],
+      NOW,
+    );
+    expect(paired).toHaveLength(1);
+    expect(paired[0]?.mustSeeReasons).toContain("mass_casualty_disaster");
+    expect(paired[0]?.mustSee).toBe(true);
+  });
+
   it("keeps an OFAC notice from an official source on the rail, sealed only with a desk or a place", async () => {
     const events = await assemble(
       [
@@ -62,12 +87,50 @@ describe("material rules", () => {
       [],
       NOW,
     );
-    // READY.md #1: must-see needs a country or a desk, so the official lane
+    // Must-see needs a country or a desk, so the official lane
     // keeps the row but does not seal it; the reason is still recorded.
     expect(events[0]?.mustSee).toBe(false);
     expect(events[0]?.mustSeeReasons).toContain("sanctions_package");
     expect(events[0]?.countryIso3).toBeNull();
     expect(events[0]?.officialAnchor).toBe(true);
+  });
+
+  it("never lets a triage verdict create a seal on its own", async () => {
+    const title = "Russian bombing kills 26 people at Ukraine aid centre, Kyiv says";
+    const triage = {
+      geo: "yes" as const,
+      category: "conflict",
+      countries: ["UKR"],
+      summary: "Triage says this is geopolitical.",
+      classified: true,
+    };
+    const withVerdict = (raw: RawItem) =>
+      buildDesk([raw], [], NOW, undefined, undefined, new Map<string, Classification>([[eventId(canonicalUrl(raw.url) ?? raw.url), "okkin"]]));
+
+    // Material rule + a model "yes", but no official source, no second listed
+    // domain and no dataset alert: SPEC.md:26-35 says no seal. The verdict is
+    // an overlay (classification/geo), not a gate.
+    const verdictOnly = await withVerdict(
+      item({ title, url: "https://www.bbc.co.uk/news/articles/triage-seal", triage }),
+    );
+    expect(verdictOnly.rail).toHaveLength(1);
+    expect(verdictOnly.rail[0]?.classification).toBe("okkin");
+    expect(verdictOnly.rail[0]?.geo).toBe("yes");
+    expect(verdictOnly.rail[0]?.mustSee).toBe(false);
+
+    // The same row carried by an official source does seal, so the gate still
+    // works; only the verdict-only bypass is gone.
+    const official = await withVerdict(
+      item({
+        title,
+        url: "https://www.federalregister.gov/documents/2026/11/02/triage-seal",
+        outlet: "Federal Register",
+        outletClass: "official",
+        outletCountry: "USA",
+        triage,
+      }),
+    );
+    expect(official.rail[0]?.mustSee).toBe(true);
   });
 
   it("keeps a single-source fatality and drops soft news", async () => {
@@ -149,6 +212,9 @@ describe("material rules", () => {
       ["Bureau of Industry and Security issues an export control rule", "export_control_rule"],
       ["The stock exchange suspends trading in a market-wide halt", "market_wide_halt"],
       ["Earthquake kills 40 people along the coast", "mass_casualty_disaster"],
+      ["Flood kills 40 people in Bangladesh", "mass_casualty_disaster"],
+      ["Wildfire kills 12 people in Greece", "mass_casualty_disaster"],
+      ["Volcano kills 3 and buries a village in Indonesia", "mass_casualty_disaster"],
       ["The embassy ordered departure for non-essential staff", "evacuation_or_embassy_order"],
     ];
     for (const [title, reason] of cases) {

@@ -23,11 +23,10 @@ describe("t2548 cache pass gate", () => {
         last = now;
       }
     }
-    // 1 hour at the 4 min geo-t2560 cadence with a 1 min slack: a pass at
-    // t=0 and every 3 min after: 20 passes, not the old 60 a minute.
-    expect(started.length).toBe(20);
-    const gaps = started.slice(1).map((at, index) => at - started[index]!);
-    for (const gap of gaps) expect(gap).toBe(3 * MIN);
+    // t2799u: 1 hour at the 2 h cadence: exactly one pass (at t=0), not 20.
+    expect(started.length).toBe(1);
+    const next = nextPassAt(started[0]!, interval, t0 + 1_000);
+    expect(next - started[0]!).toBe(interval - MIN);
   });
 
   it("a row fetched just after a pass waits under 5 min", () => {
@@ -35,7 +34,7 @@ describe("t2548 cache pass gate", () => {
     const last = 1_800_000_000_000;
     const fetched = last + 1_000; // a second after the pass
     const next = nextPassAt(last, interval, fetched);
-    expect(next - fetched).toBeLessThan(5 * MIN);
-    expect(next - fetched).toBeLessThanOrEqual(3 * MIN);
+    // t2799u: a row waits for the next 2 h pass (1-3 h is fine).
+    expect(next - fetched).toBeLessThanOrEqual(3 * 60 * MIN);
   });
 });

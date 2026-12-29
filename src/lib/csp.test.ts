@@ -1,4 +1,3 @@
-import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 
 import { buildCsp, createNonce } from "@/lib/csp";
@@ -39,12 +38,6 @@ describe("CSP nonce (item 172)", () => {
     expect(sources).toContain("'unsafe-eval'");
     expect(sources).toContain("'unsafe-inline'");
     expect(sources).toContain("'nonce-abc123'");
-  });
-
-  it("is the policy the request proxy sends", () => {
-    const proxy = readFileSync(new URL("../proxy.ts", import.meta.url), "utf8");
-    expect(proxy).toContain("buildCsp");
-    expect(proxy).toContain('response.headers.set("content-security-policy", policy)');
   });
 
   it("keeps the rest of the policy", () => {

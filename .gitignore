@@ -12,6 +12,10 @@
 
 # testing
 /coverage
+/e2e/artifacts/
+
+# next dev regenerates this on every start; it is not source
+/AGENTS.md
 
 # next.js
 /.next/
@@ -73,3 +77,6 @@ tokens/
 out-deep
 .tmp-doc.html
 *.bak*
+
+# localfix: ds4 scratch output dirs
+ds4-out-*/

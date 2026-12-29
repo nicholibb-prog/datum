@@ -18,9 +18,14 @@ type Env = Record<string, string | undefined>;
 
 /** Freshness goal from the brief: a row may not wait longer than this. */
 export const TRIAGE_FRESHNESS_GOAL_MS = 20 * 60_000;
-export const TRIAGE_PASS_INTERVAL_DEFAULT_MS = 4 * 60_000;
-/** Anything past this is clamped: the pass must stay under 20 min. */
-export const TRIAGE_PASS_INTERVAL_MAX_MS = 4 * 60_000;
+/**
+ * t2799u/t2800u: triage is a cheap, spread-out job, not a 24/7 loop. One bounded
+ * cloud (DeepSeek via Jev) pass every 2 hours; the interval may be tuned from
+ * 45 s to 3 h with DATUM_TRIAGE_INTERVAL_MS (or the older TRIAGE_PASS_INTERVAL_MS).
+ */
+export const TRIAGE_PASS_INTERVAL_DEFAULT_MS = 2 * 3_600_000;
+/** Anything past this is clamped (1-3 h is fine, all day is not). */
+export const TRIAGE_PASS_INTERVAL_MAX_MS = 3 * 3_600_000;
 export const TRIAGE_PASS_INTERVAL_MIN_MS = 45_000;
 
 export const OKKIN_RAM_LIMIT_PCT_DEFAULT = 70;
@@ -28,7 +33,7 @@ export const OKKIN_BATCH_SIZE_DEFAULT = 24;
 export const OKKIN_COOLDOWN_MS_DEFAULT = 2_000;
 export const OKKIN_NUM_CTX_DEFAULT = 2048;
 export const OKKIN_NUM_PREDICT_DEFAULT = 512;
-export const OKKIN_KEEP_ALIVE_DEFAULT = "60s";
+export const OKKIN_KEEP_ALIVE_DEFAULT = "20s";
 
 export const DEEPSEEK_DAILY_BUDGET_USD_DEFAULT = 0.1;
 export const DEEPSEEK_BATCH_SIZE_DEFAULT = 25;
@@ -45,10 +50,36 @@ function num(raw: string | undefined, fallback: number, min: number, max: number
   return value;
 }
 
-/** Pass cadence, 1..19 min: a longer request is clamped so freshness holds. */
+/** Pass cadence, 45 s..3 h; DATUM_TRIAGE_INTERVAL_MS wins over TRIAGE_PASS_INTERVAL_MS. */
 export function passIntervalMs(env: Env = process.env): number {
-  const raw = num(env.TRIAGE_PASS_INTERVAL_MS, TRIAGE_PASS_INTERVAL_DEFAULT_MS, TRIAGE_PASS_INTERVAL_MIN_MS, 24 * 3_600_000);
+  const source = (env.DATUM_TRIAGE_INTERVAL_MS ?? "").trim() !== "" ? env.DATUM_TRIAGE_INTERVAL_MS : env.TRIAGE_PASS_INTERVAL_MS;
+  const raw = num(source, TRIAGE_PASS_INTERVAL_DEFAULT_MS, TRIAGE_PASS_INTERVAL_MIN_MS, 24 * 3_600_000);
   return Math.floor(Math.min(TRIAGE_PASS_INTERVAL_MAX_MS, raw));
+}
+
+/** Wall-clock cap of the whole cloud pass: no new call starts after it. Default 90 s. */
+export function triagePassBudgetMs(env: Env = process.env): number {
+  return Math.floor(num(env.DATUM_TRIAGE_PASS_BUDGET_MS, 90_000, 5_000, 600_000));
+}
+
+/** Wall-clock cap of a local Okkin fallback/emergency pass (GPU time). Default 60 s. */
+export function okkinPassBudgetMs(env: Env = process.env): number {
+  return Math.floor(num(env.DATUM_TRIAGE_OKKIN_BUDGET_MS, 60_000, 5_000, 600_000));
+}
+
+/** Most rows one pass offers a model (newest first); the rest wait or age out. Default 300. */
+export function triagePassMaxRows(env: Env = process.env): number {
+  return Math.floor(num(env.DATUM_TRIAGE_MAX_ROWS, 300, 1, 5_000));
+}
+
+/** Cloud (DeepSeek via Jev) is the primary lane; TRIAGE_PRIMARY_LANE=okkin makes local primary. */
+export function triagePrimaryLane(env: Env = process.env): "deepseek" | "okkin" {
+  return (env.TRIAGE_PRIMARY_LANE ?? "").trim().toLowerCase() === "okkin" ? "okkin" : "deepseek";
+}
+
+/** Local Okkin may take over automatically when the cloud lane fails (default on). */
+export function okkinFallbackOn(env: Env = process.env): boolean {
+  return !["off", "0", "false", "no"].includes((env.TRIAGE_OKKIN_FALLBACK ?? "").trim().toLowerCase());
 }
 
 export function okkinRamLimitPct(env: Env = process.env): number {

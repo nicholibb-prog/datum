@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { indexByFeature, mergeMark, pinStackFor, stackPick, stackPoints } from "@/lib/globe-points";
+import { indexByFeature, mergeMark, pinShortlist, pinStackFor, stackPick, stackPoints } from "@/lib/globe-points";
 import type { GeoEvent } from "@/lib/types";
 
 const point = (id: string, lat: number, lng: number, mustSee = false) => ({ id, lat, lng, mustSee });
@@ -47,8 +47,32 @@ describe("stackPoints", () => {
   });
 });
 
-describe("indexByFeature", () => {
-  it("returns the same shape object for repeated lookups", () => {
+describe("pinShortlist", () => {
+  const stack = (id: string, count: number, mustSee = false) => ({ x: point(id, 1, 1), count, mustSee, ids: [id] });
+
+  it("keeps a must-see place on the chip row even when ten ordinary ones came first", () => {
+    const ordinary = Array.from({ length: 12 }, (_, i) => stack(`o${i}`, 1));
+    const chips = pinShortlist([...ordinary, stack("sealed", 1, true)], 10);
+    expect(chips).toHaveLength(10);
+    expect(chips[0].x.id).toBe("sealed");
+    expect(chips.filter((entry) => entry.mustSee)).toHaveLength(1);
+  });
+
+  it("orders the rest by stack size, then by id so renders do not shuffle", () => {
+    const chips = pinShortlist([stack("b", 2), stack("a", 2), stack("big", 9)], 3);
+    expect(chips.map((entry) => entry.x.id)).toEqual(["big", "a", "b"]);
+  });
+
+  it("never returns more than the room it was given", () => {
+    const all = [stack("a", 1), stack("b", 1), stack("c", 1)];
+    expect(pinShortlist(all, 0)).toEqual([]);
+    expect(pinShortlist(all, Number.NaN)).toEqual([]);
+    expect(pinShortlist(all, 2.9)).toHaveLength(2);
+    expect(pinShortlist(all, 99)).toHaveLength(3);
+  });
+});
+
+describe("indexByFeature", () => {  it("returns the same shape object for repeated lookups", () => {
     const a = { feature: { id: 1 }, iso3: "AAA", name: "A" };
     const b = { feature: { id: 2 }, iso3: "BBB", name: "B" };
     const index = indexByFeature([a, b]);

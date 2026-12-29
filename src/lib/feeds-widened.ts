@@ -10,8 +10,7 @@ import type { Layer, OutletClass } from "@/lib/types";
  * rule does not treat as a listed domain; it adds reporting but never
  * corroboration.
  *
- * Every URL below answered 200 with RSS/Atom in the probe run recorded in
- * /home/oc/geo-feed/work/probe-after.txt. `agent: "browser"` is used only for
+ * Every URL below answered 200 with RSS/Atom when it was added. `agent: "browser"` is used only for
  * hosts that reject the Datum user agent (US State Department).
  */
 /**

@@ -63,6 +63,33 @@ describe("conditional requests", () => {
     expect(again.etag).toBe('W/"v1"');
   });
 
+  it("keeps the validator it sent when a 304 carries a different ETag", async () => {
+    // X02-3: adopting a 304's ETag without its body sends a validator for a
+    // body we never received, so the next poll 304s forever and the feed wedges.
+    const feed = feedFor(`etag304-${Date.now()}`, 60_000);
+    const fetchMock = vi.fn(async () => new Response(rss, {
+      status: 200,
+      headers: { etag: 'W/"v1"', "last-modified": "Sat, 15 Nov 2026 11:00:00 GMT" },
+    }));
+    vi.stubGlobal("fetch", fetchMock);
+    await testRefreshFeed(feed, now);
+
+    fetchMock.mockImplementationOnce(async () => new Response(null, {
+      status: 304,
+      headers: { etag: 'W/"v2"', "last-modified": "Sun, 16 Nov 2026 09:00:00 GMT" },
+    }));
+    const again = await testRefreshFeed(feed, now + 60_000, true);
+    expect(again.etag).toBe('W/"v1"');
+    expect(again.modified).toBe("Sat, 15 Nov 2026 11:00:00 GMT");
+    expect(again.items.length).toBe(1);
+
+    fetchMock.mockImplementationOnce(async () => new Response(null, { status: 304 }));
+    await testRefreshFeed(feed, now + 120_000, true);
+    const sent = headersOf(fetchMock.mock.calls[2]!);
+    expect(sent["if-none-match"]).toBe('W/"v1"');
+    expect(sent["if-modified-since"]).toBe("Sat, 15 Nov 2026 11:00:00 GMT");
+  });
+
   it("schedules a wire 60-120 s later and a slow feed at 300 s", async () => {
     const wire = feedFor(`w${Date.now()}`, 60_000);
     vi.stubGlobal("fetch", vi.fn(async () => new Response(rss, { status: 200 })));

@@ -42,3 +42,14 @@ export function parseCamera(text: string | null | undefined): Camera | null {
 export function cameraToStore(camera: Camera): string {
   return JSON.stringify({ lat: camera.lat, lng: camera.lng, altitude: clampAltitude(camera.altitude) });
 }
+
+/** The "Reset view" fly-back is 700 ms of camera motion. */
+export const CAMERA_RESET_MS = 700;
+
+/**
+ * Reduced motion gets the destination frame with no fly-back. The setting is
+ * read at click time, so a reader who turns motion off mid-session is honoured.
+ */
+export function cameraResetMs(prefersReducedMotion: boolean): number {
+  return prefersReducedMotion ? 0 : CAMERA_RESET_MS;
+}

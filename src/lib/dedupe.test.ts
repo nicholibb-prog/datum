@@ -115,9 +115,18 @@ describe("dedupe", () => {
     expect(aid?.themes).toContain("ukraine_russia");
   });
 
-  it("has no per-day ceiling and still puts must-see rows first", async () => {
+  it("caps the rail at 100 and still puts must-see rows first", async () => {
+    // SPEC.md:18 has no per-outlet ceiling; the only cut is the 100-row volume
+    // ceiling. The outlets below just keep the fixture readable.
+    const outlets = [
+      "BBC News", "The Guardian", "Euronews", "Al Jazeera", "France 24",
+      "Deutsche Welle", "NPR", "The Japan Times", "The Moscow Times", "TASS",
+      "Anadolu", "Ukrinform", "Ukrainska Pravda", "Arab News", "Middle East Eye",
+      "Al-Monitor", "The Jerusalem Post", "Africanews", "Balkan Insight", "Le Monde",
+    ];
     const raw = Array.from({ length: 120 }, (_, index) =>
       item({
+        outlet: outlets[index % outlets.length]!,
         title: `Kyiv reports Russian shelling at site ${index + 1}`,
         url: `https://www.bbc.co.uk/news/articles/site-${index + 1}`,
         seenAt: new Date(NOW - index * 60_000).toISOString(),
@@ -134,12 +143,16 @@ describe("dedupe", () => {
       }),
     );
     const events = (await assemble(raw, [], NOW)).filter((event) => event.layer === "political");
-    // geo-t2397u: every anchored item reaches the rail; 100 was a ceiling, not a target.
-    // t2397: the OFAC notice names no country and no desk, so READY.md #1
-    // says it is not must-see; the 24 h rail carries the 120 Kyiv rows.
-    expect(events).toHaveLength(120);
+    // SPEC.md:8,35: the rail is capped at 100 political rows after the window
+    // filter, must-see ahead of ordinary. The old "no per-day ceiling" reading
+    // contradicted the spec.
+    // t2397: the OFAC notice names no country and no desk, so the must-see rule
+    // says it is not must-see; the 24 h rail carries the newest 100 Kyiv rows.
+    expect(events).toHaveLength(100);
     expect(events.every((event) => event.layer === "political")).toBe(true);
     expect(events.some((event) => event.title.includes("OFAC"))).toBe(false);
-    expect(events.filter((event) => !event.mustSee)).toHaveLength(120);
+    expect(events.filter((event) => !event.mustSee)).toHaveLength(100);
+    expect(events.some((event) => event.title.includes("site 100"))).toBe(true);
+    expect(events.some((event) => event.title.includes("site 120"))).toBe(false);
   });
 });

@@ -64,7 +64,3 @@ export function spendReport(now = Date.now(), env: Record<string, string | undef
   };
 }
 
-/** The ledger path the reporter reads (tests point DATUM_DIR at a scratch dir). */
-export function spendLedgerPath(env: Record<string, string | undefined> = process.env): string {
-  return budgetPathFor(env);
-}

@@ -22,14 +22,14 @@ import { budgetPathFor, ledgerPathFor } from "@/lib/triage-paths";
 
 describe("t2548 operator defaults", () => {
   it("keeps the brief's defaults", () => {
-    expect(TRIAGE_PASS_INTERVAL_DEFAULT_MS).toBe(4 * 60_000);
-    expect(TRIAGE_PASS_INTERVAL_MAX_MS).toBeLessThan(20 * 60_000);
+    expect(TRIAGE_PASS_INTERVAL_DEFAULT_MS).toBe(2 * 3_600_000);
+    expect(TRIAGE_PASS_INTERVAL_MAX_MS).toBe(3 * 3_600_000);
     expect(OKKIN_RAM_LIMIT_PCT_DEFAULT).toBe(70);
     expect(DEEPSEEK_DAILY_BUDGET_USD_DEFAULT).toBe(0.1);
     expect(OKKIN_BATCH_SIZE_DEFAULT).toBe(24);
     expect(OKKIN_COOLDOWN_MS_DEFAULT).toBe(2_000);
     expect(OKKIN_NUM_CTX_DEFAULT).toBe(2048);
-    expect(OKKIN_KEEP_ALIVE_DEFAULT).toBe("60s");
+    expect(OKKIN_KEEP_ALIVE_DEFAULT).toBe("20s");
     expect(DEEPSEEK_BATCH_SIZE_DEFAULT).toBe(25);
     expect(TRIAGE_LEDGER_MAX_DAYS_DEFAULT).toBe(30);
     expect(TRIAGE_LEDGER_MAX_ENTRIES_DEFAULT).toBe(20_000);

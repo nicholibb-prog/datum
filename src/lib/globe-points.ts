@@ -71,6 +71,24 @@ export function stackPoints<T extends GlobePointIn>(points: T[], cell = CELL): S
   return out;
 }
 
+/**
+ * The keyboard/touch chips are the only pointer-free path to a plotted place,
+ * so the shortlist may not be the first ten stacks in arrival order: that let
+ * ten ordinary city clusters hide every must-see one. Must-see first, then the
+ * busiest cluster, then id for a stable order across renders.
+ */
+export function pinShortlist<T extends GlobePointIn>(stacks: StackedPoint<T>[], limit: number): StackedPoint<T>[] {
+  const room = Number.isFinite(limit) ? Math.floor(limit) : 0;
+  if (room <= 0) return [];
+  return [...stacks]
+    .sort((a, b) => {
+      if (a.mustSee !== b.mustSee) return a.mustSee ? -1 : 1;
+      if (a.count !== b.count) return b.count - a.count;
+      return a.x.id.localeCompare(b.x.id);
+    })
+    .slice(0, room);
+}
+
 /** Repeated polygon lookups are linear scans; a Map keeps hover/click O(1). */
 export function indexByFeature<T extends { feature: unknown }>(shapes: T[]): Map<unknown, T> {
   const map = new Map<unknown, T>();

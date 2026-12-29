@@ -1,4 +1,3 @@
-import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 
 import { boundMap, boundRecord } from "@/lib/cache";
@@ -30,10 +29,7 @@ describe("per-url side tables are bounded (items 212/156)", () => {
     boundMap(map);
     expect(map.size).toBe(4_500);
   });
-
-  it("the cache applies the bound to every growing table", () => {
-    const source = readFileSync(new URL("./cache.ts", import.meta.url), "utf8");
-    expect(source).toContain("boundMap(marks)");
-    expect(source.match(/boundRecord\((annotations|summaries|calls)\)/g)?.length).toBe(5);
-  });
+  // T04: the source-text check "the cache applies the bound to every growing
+  // table" now lives in source-invariants.test.ts (it greps cache.ts, which
+  // mutation testing instruments).
 });

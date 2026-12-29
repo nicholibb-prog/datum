@@ -1,7 +1,12 @@
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 
+import { EventCard, sameCard } from "@/components/event-card";
 import { depthBrief, railBrief } from "@/lib/brief";
 import { reportedByLabel } from "@/lib/corroboration";
+import { formatStamp } from "@/lib/format";
+import type { RailEntry } from "@/lib/rail-entry";
 import {
   GLOBE_ALTITUDE,
   GLOBE_MAX_ALTITUDE,
@@ -73,7 +78,7 @@ describe("facts, empty states, and the optional summary", () => {
   });
 
   it("frames the globe at true scale: close enough to fill its slot, zoom bounded", async () => {
-    // The regression Nick reported: altitude 2.45 rendered a marble in a big panel.
+    // The regression a reader reported: altitude 2.45 rendered a marble in a big panel.
     expect(GLOBE_ALTITUDE).toBeLessThan(1.3);
     expect(GLOBE_ALTITUDE).toBeGreaterThanOrEqual(GLOBE_MIN_ALTITUDE);
     expect(globeView()).toEqual({ lat: 16, lng: 18, altitude: GLOBE_ALTITUDE });
@@ -125,5 +130,98 @@ describe("facts, empty states, and the optional summary", () => {
       return new Response(JSON.stringify({ response: "Two sentences." }), { status: 200 });
     });
     expect(ok).toEqual({ ok: true, text: "Two sentences." });
+  });
+});
+
+function entry(partial: Partial<RailEntry> = {}): RailEntry {
+  return {
+    id: "e1",
+    title: "Kyiv reports shelling",
+    url: "https://www.reuters.com/world/a",
+    seenAt: "2026-11-09T18:00:00.000Z",
+    outlet: "Reuters",
+    outletCountry: null,
+    outletClass: "wire",
+    language: "en",
+    locationName: null,
+    lat: null,
+    lon: null,
+    countryIso3: "UKR",
+    mentionedIso3: ["UKR"],
+    themes: [],
+    officialAnchor: false,
+    corroboration: "multi",
+    mustSee: true,
+    mustSeeReasons: ["reported_fatalities"],
+    sources: [
+      source({ outlet: "Reuters", url: "https://www.reuters.com/world/a" }),
+      source({ outlet: "BBC News", url: "https://www.bbc.co.uk/news/a", outletClass: "broadcaster" }),
+    ],
+    layer: "political",
+    firstSeen: 0,
+    when: "09 Nov, 18:00 UTC",
+    whenLocal: "09 Nov, 11:00 GMT-7",
+    by: "Reuters",
+    ...partial,
+  };
+}
+
+function render(event: RailEntry): string {
+  return renderToStaticMarkup(createElement(EventCard, { event, fresh: false, onOpen: () => {} }));
+}
+
+describe("the event card states what is known", () => {
+  it("prints the matched rule on the seal, and keeps further rules visible", async () => {
+    const one = render(entry());
+    expect(one).toContain('data-reason="reported_fatalities"');
+    expect(one).toContain(">Fatalities reported<");
+    expect(one).not.toContain(">Must see<");
+    const two = render(entry({ mustSeeReasons: ["reported_fatalities", "cross_border_strike"] }));
+    expect(two).toContain(">Fatalities reported<");
+    expect(two).toContain("Cross-border strike");
+  });
+
+  it("names the row with its stamp, outlet and corroboration, not only the title", async () => {
+    const html = render(entry());
+    expect(html).not.toContain("aria-label");
+    expect(html).toContain("Must see. ");
+    expect(html).toContain("09 Nov, 18:00 UTC");
+    expect(html).toContain("09 Nov, 11:00 GMT-7");
+    expect(html).toContain("Reuters · Wire · Reported by 2 outlets");
+  });
+
+  it("renders the headline as text with its own direction", async () => {
+    const rtl = render(entry({ title: "غزة: مقتل خمسة في غارة" }));
+    expect(rtl).toContain('dir="auto"');
+    expect(rtl).toContain("غزة: مقتل خمسة في غارة");
+    const hostile = render(entry({ title: "<img src=x onerror=alert(1)> Ceasefire" }));
+    expect(hostile).not.toContain("<img");
+    expect(hostile).toContain("&lt;img");
+  });
+
+  it("labels both stamps and says when a stamp is unknown", async () => {
+    expect(formatStamp("2026-11-09T18:00:00.000Z", "America/Denver")).toEqual({
+      utc: "09 Nov, 18:00 UTC",
+      local: "09 Nov, 11:00 GMT-7",
+    });
+    expect(formatStamp("", "America/Denver")).toEqual({ utc: "Time unknown", local: "" });
+    expect(render(entry({ when: "Time unknown", whenLocal: "" }))).toContain("Time unknown");
+  });
+
+  it("re-renders a row whose class or source copy changed, not just its counts", async () => {
+    const onOpen = () => {};
+    const card = (event: RailEntry) => ({ event, fresh: false, onOpen });
+    expect(sameCard(card(entry()), card(entry()))).toBe(true);
+    expect(sameCard(card(entry()), card(entry({ outletClass: "official" })))).toBe(false);
+    expect(sameCard(card(entry()), card(entry({ mustSeeReasons: ["cross_border_strike"] })))).toBe(false);
+    // Two source rows in, two out, but the listed copy changes with the swap.
+    const swapped = entry({
+      sources: [
+        source({ outlet: "Reuters", url: "https://www.reuters.com/world/a" }),
+        source({ outlet: "Some Blog", url: "https://blog.example.org/post" }),
+      ],
+    });
+    expect(reportedByLabel(swapped.sources)).toBe("Single listed source");
+    expect(sameCard(card(entry()), card(swapped))).toBe(false);
   });
 });

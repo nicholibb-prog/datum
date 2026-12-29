@@ -48,8 +48,14 @@ describe("poller wiring", () => {
 
   it("warms the desk without touching Okkin", () => {
     process.env.DATUM_SEED = "1";
+    // The previous test may have queued a retry; the claim here is that
+    // warming adds nothing to Okkin's queue or call record.
+    splitBag().queue.clear();
     warmDesk("boot");
-    const bag = (globalThis as { __datum?: Bag }).__datum;
+    const bag = (globalThis as { __datum?: Bag & { synthetic?: boolean; okkinCalls?: Record<string, unknown> } }).__datum;
     expect(bag).toBeDefined();
+    expect(bag?.synthetic).toBe(true);
+    expect(bag?.okkinCalls ?? {}).toEqual({});
+    expect(splitBag().queue.size).toBe(0);
   });
 });

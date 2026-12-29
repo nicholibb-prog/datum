@@ -1,4 +1,4 @@
-import { existsSync } from "node:fs";
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
 import { unzipSync, strFromU8 } from "fflate";
@@ -16,14 +16,16 @@ import { DISK_CHECK_MS, diskLow, guardDisk } from "@/lib/disk-guard";
 import { splitWindow } from "@/lib/split-store";
 import { TriageLedger } from "@/lib/triage-ledger";
 import { journal } from "@/lib/journal";
+import { METRICS_WINDOW_MS, logEvent, metricsEnabled, metricsLine, type LogOutcome } from "@/lib/log-line";
 import { redactError, redactText } from "@/lib/redact";
-import { passDue } from "@/lib/triage-schedule";
-import { passIntervalMs } from "@/lib/triage-lane-config";
+import { nextPassAt, passDue } from "@/lib/triage-schedule";
+import { okkinPassBudgetMs, passIntervalMs, triagePassBudgetMs, triagePassMaxRows } from "@/lib/triage-lane-config";
+import { triageMode } from "@/lib/triage-lane-run";
 import { ensembleTriageOn, itemsPerMinute, passLine, runCheapPass } from "@/lib/triage-pass";
 import { mayFetch, newFetchBudget, recordFetch, type FetchBudget } from "@/lib/fetch-budget";
 import { canonicalUrl } from "@/lib/url";
 import type { Classification } from "@/lib/types";
-import { parseFeedDocument } from "@/lib/parse-feed";
+import { feedBodyProblem, parseFeedDocument } from "@/lib/parse-feed";
 import { expandPins, mentionUrls, pinsFromExport, type PlacePin } from "@/lib/pins";
 import { isSeedMode, seedRawItems } from "@/lib/seed-fixture";
 import type { DropLedger } from "@/lib/drop-log";
@@ -77,7 +79,7 @@ interface Bag {
   inflight: Set<string>;
   synthetic: boolean;
   logged: boolean;
-  /** Every run-of-show event before the depth window (no per-day ceiling). */
+  /** Every run-of-show event before the depth window and before the rail cap. */
   deskOf: GeoEvent[];
   /**
    * geo-p95: rows this process first fetched while the desk was down (a clean
@@ -105,6 +107,8 @@ interface Bag {
   /** B11/40: the per-feed hour budget and the ids already reported. */
   fetchBudget?: FetchBudget;
   fetchBudgetLogged?: Set<string>;
+  /** G19: rolling 60 s counters for the optional --metrics line. */
+  logMetrics?: { at: number; polls: number; refreshes: number; errors: number; latencies: number[] };
   /** B9/53: bumped whenever okkinAnnotations is replaced (the per-build memo). */
   okkinAnnotationsAt?: number;
   /** t2411: who classified each item ("deepseek"/"okkin") and why. */
@@ -342,10 +346,6 @@ function classifyEvent(event: GeoEvent, triage: Triage | undefined, summary: str
   return { ...event, classification: "rules", geo: rule.geo, category: rule.category, summary: rule.summary };
 }
 
-export function summaryKey(id: string): string {
-  return id;
-}
-
 function emptySlot(): FeedSlot {
   return { items: [], fetchedAt: null, nextAt: 0, error: null, etag: null, modified: null };
 }
@@ -363,6 +363,14 @@ export async function testRefreshFeed(feed: Feed, now: number, keepSlot = false)
   // (the hook returns before releaseHost runs), or the next fetch is skipped.
   await refreshFeed(feed, now);
   return state.slots.get(feed.id) ?? emptySlot();
+}
+
+/**
+ * R08 test hook: the per-feed content revision. A failure must never bump it
+ * (no new content arrived); a 200 with a different item set must.
+ */
+export function testFeedRev(feedId: string): number {
+  return bag().revs.get(feedId) ?? 0;
 }
 
 /** Fixture bench: every feed is due, and GDELT stays out of this pass. */
@@ -535,16 +543,60 @@ function noteUnstableStamp(store: ReturnType<typeof freshStore>, url: string, ca
   store.unstable = (store.unstable ?? 0) + 1;
 }
 
-async function refreshFeed(feed: Feed, now: number): Promise<void> {
+/** G19 metrics: one rolling window, reset when the line is printed. */
+function metricsState(): { at: number; polls: number; refreshes: number; errors: number; latencies: number[] } {
+  const state = bag();
+  return (state.logMetrics ??= { at: Date.now(), polls: 0, refreshes: 0, errors: 0, latencies: [] });
+}
+
+function maybeLogMetrics(now: number): void {
+  if (!metricsEnabled()) return;
+  const metrics = metricsState();
+  const windowMs = now - metrics.at;
+  if (windowMs < METRICS_WINDOW_MS) return;
+  console.log(JSON.stringify(metricsLine({
+    polls: metrics.polls,
+    refreshes: metrics.refreshes,
+    errors: metrics.errors,
+    latencies: metrics.latencies,
+    windowMs,
+    now,
+  })));
+  metrics.at = now;
+  metrics.polls = 0;
+  metrics.refreshes = 0;
+  metrics.errors = 0;
+  metrics.latencies = [];
+}
+
+/** What one refresh did, so the poll line can count a cycle without guessing. */
+interface RefreshLogResult {
+  outcome: LogOutcome;
+  rows: number;
+  error: string | null;
+}
+
+async function refreshFeed(feed: Feed, now: number): Promise<RefreshLogResult> {
   const state = bag();
   const slot = state.slots.get(feed.id) ?? emptySlot();
+  const started = Date.now();
+  // G19: every exit from this function leaves exactly one structured line.
+  const done = (outcome: LogOutcome, rows: number, error: unknown = null): RefreshLogResult => {
+    const line = logEvent({ kind: "refresh", feedId: feed.id, outcome, latencyMs: Date.now() - started, rows, error });
+    const metrics = metricsState();
+    metrics.refreshes += 1;
+    if (outcome === "error") metrics.errors += 1;
+    metrics.latencies.push(line.latencyMs ?? 0);
+    if (metrics.latencies.length > 2_000) metrics.latencies.splice(0, metrics.latencies.length - 2_000);
+    return { outcome, rows, error: line.error };
+  };
   // A feed that just timed out or returned 5xx waits out its own clock.
   // Sibling feeds on the same host are not held for that.
   state.feedBackoff ??= new Map();
   const feedWait = feedDelayMs(state.feedBackoff.get(feed.id), now);
   if (feedWait > 0) {
     state.slots.set(feed.id, { ...slot, nextAt: now + feedWait });
-    return;
+    return done("held", slot.items.length);
   }
   // B11/40: one feed cannot be polled more than FETCH_BUDGET_PER_HOUR times an
   // hour, whatever pulled it into the due list; the desk reports a line and
@@ -555,7 +607,7 @@ async function refreshFeed(feed: Feed, now: number): Promise<void> {
       (state.fetchBudgetLogged ??= new Set()).add(feed.id);
       console.error(`datum feed ${feed.id} fetching too often; held for the rest of the hour`);
     }
-    return;
+    return done("held", slot.items.length);
   }
   recordFetch(state.fetchBudget, feed.id, now);
   // t2397: the fuller agent fixes Arab News' 403; the Accept-Language header
@@ -574,28 +626,52 @@ async function refreshFeed(feed: Feed, now: number): Promise<void> {
       feedTimeoutMs(feed),
     );
     if (response.retryAt != null && (response.status === 0 || response.status === 429 || response.status === 403)) {
+      // R08: health is part of the snapshot revision (W08-4), so a poll that
+      // starts failing (or changes how it fails) is a desk change even when no
+      // row moved. Without this the poller sees a clean key and never
+      // republishes, so an open tab keeps the pre-outage copy until some other
+      // feed brings a headline or the 15 min stale refresh fires.
+      const error = response.status === 0 ? slot.error : String(response.status);
+      if (error !== slot.error) markDirty(!bag().synthetic);
       bag().slots.set(feed.id, {
         ...slot,
         nextAt: response.retryAt,
-        error: response.status === 0 ? slot.error : String(response.status),
+        error,
       });
-      return;
+      const reason = response.status === 0 ? (slot.error ?? "network") : String(response.status);
+      return done("error", slot.items.length, reason);
     }
     if (response.status === 304) {
-      // t2469: unchanged body; last-modified on the 304 is the same value we
-      // sent, so keeping it avoids losing the validator many CDNs omit.
+      // t2469: unchanged body; the validator that matters is the one we sent.
+      // X02-3: a 304 carrying a different ETag must not be adopted, or the next
+      // poll sends a validator for a body we never received and wedges stale.
+      // R08: a 304 that clears a previous error is still a health change.
+      if (slot.error != null) markDirty(!bag().synthetic);
       bag().feedBackoff?.delete(feed.id);
-      bag().slots.set(feed.id, { ...slot, fetchedAt: now, nextAt: nextPollAt(feed, now, stateCycle(feed.id), true), error: null, etag: response.etag ?? slot.etag, modified: slot.modified ?? response.modified });
-      return;
+      bag().slots.set(feed.id, { ...slot, fetchedAt: now, nextAt: nextPollAt(feed, now, stateCycle(feed.id), true), error: null, etag: slot.etag ?? response.etag, modified: slot.modified ?? response.modified });
+      return done("unchanged", slot.items.length);
     }
     if (response.status < 200 || response.status >= 300) throw new Error(String(response.status));
     const body = new TextDecoder().decode(response.bytes);
+    // X02-2: an empty or cut 200 is a failed poll, not a feed that went quiet.
+    // Throwing keeps slot.items, names the error and lets the catch below count
+    // the failure; a well-formed empty channel still falls through to zero rows.
+    const bodyProblem = feedBodyProblem(feed, body);
+    if (bodyProblem) throw new Error(bodyProblem);
     const items = parseFeedDocument(feed, body, now);
+    // T01r2-1: a well-formed channel with zero items is not news, and it is
+    // not a quiet feed either — it is the same data-loss event as a zero-byte
+    // body. If this feed already holds rows, keep them and name the empty
+    // channel as the failure; otherwise a transient upstream stub wipes the
+    // source off the rail with no failure line anywhere.
+    if (items.length === 0 && slot.items.length > 0) throw new Error("empty channel");
     recordFresh(feed, items, now);
     // t2469: a 200 whose item set is identical (a feed that rewrites an empty
     // channel or resends the same page without a validator) is not new work.
     const changed = slot.fetchedAt == null || !sameItems(slot.items, items);
     if (changed) bumpRev(feed.id);
+    // R08: identical rows that clear an error are still a health change.
+    else if (slot.error != null) markDirty(!bag().synthetic);
     // B12/7: what the poll changed, so a re-render (0/0) reads differently from
     // new news (n/0) and from a scroll-off (0/m) in the one line per poll.
     if (changed) {
@@ -617,6 +693,7 @@ async function refreshFeed(feed: Feed, now: number): Promise<void> {
       etag: response.etag ?? slot.etag,
       modified: response.modified ?? slot.modified,
     });
+    return done("ok", items.length);
   } catch (error) {
     // Item 176: an upstream error can quote the request URL (and its query).
     // B12/4: a network error used to collapse to the word "failed", losing
@@ -627,11 +704,16 @@ async function refreshFeed(feed: Feed, now: number): Promise<void> {
     stateNow.feedBackoff ??= new Map();
     const failed = noteFeedFailure(stateNow.feedBackoff.get(feed.id), now);
     stateNow.feedBackoff.set(feed.id, failed);
+    // R08: the error text is part of the snapshot revision (W08-4). Dirty the
+    // desk when it changes so the poller republishes the health state; the
+    // feed's content revision is untouched (this is not new content).
+    if (slot.error !== message) markDirty(!stateNow.synthetic);
     // Host 429/403 delay still wins when it is longer. The flat 15 min floor
     // is gone: this feed's own exponential clock is the wait.
     const nextAt = Math.max(hostRetry(feed.url, now, 0), failed.until);
     stateNow.slots.set(feed.id, { ...slot, nextAt, error: message });
     console.error(`datum feed ${feed.id} ${message}`);
+    return done("error", slot.items.length, message);
   }
 }
 
@@ -729,11 +811,16 @@ function startBackfill(latest: string) {
 
 async function refreshGdelt(now: number): Promise<void> {
   const state = bag();
+  const started = Date.now();
+  const done = (outcome: LogOutcome, error: unknown = null): void => {
+    logEvent({ kind: "refresh", feedId: "gdelt", outcome, latencyMs: Date.now() - started, rows: 0, error });
+  };
   try {
     const index = await fetchUpstream(GDELT_INDEX, {}, 20_000, now);
     if (index.retryAt != null && (index.status === 0 || index.status === 429 || index.status === 403)) {
       if (index.status !== 0) state.gdeltError = String(index.status);
       state.gdeltNextAt = index.retryAt;
+      done("error", index.status === 0 ? "network" : String(index.status));
       return;
     }
     if (index.status < 200 || index.status >= 300) throw new Error(String(index.status));
@@ -747,9 +834,11 @@ async function refreshGdelt(now: number): Promise<void> {
     state.gdeltFetchedAt = now;
     state.gdeltNextAt = now + 15 * 60_000;
     state.gdeltError = null;
+    done("ok");
   } catch (error) {
     state.gdeltError = error instanceof Error ? redactText(error.message).slice(0, 120) : "failed";
     state.gdeltNextAt = hostRetry(GDELT_INDEX, now, 15 * 60_000);
+    done("error", state.gdeltError);
   }
 }
 
@@ -761,7 +850,7 @@ async function refreshGdelt(now: number): Promise<void> {
 export const POLL_LANES = 24;
 export const LANE_PAUSE_MS = 25;
 
-async function pool(hosts: string[][], worker: (feed: Feed) => Promise<void>): Promise<void> {
+async function pool(hosts: string[][], worker: (feed: Feed) => Promise<unknown>): Promise<void> {
   let cursor = 0;
   const runners = Array.from({ length: Math.min(POLL_LANES, hosts.length) }, async () => {
     while (cursor < hosts.length) {
@@ -795,11 +884,27 @@ async function refreshDue(now: number): Promise<void> {
     groups.set(host, slot);
   }
   const hosts = [...groups.entries()].sort((a, b) => a[1].rank - b[1].rank).map(([, slot]) => slot.ids);
+  const started = Date.now();
+  const results: RefreshLogResult[] = [];
   const tasks: Promise<void>[] = [
-    pool(hosts, (feed) => refreshFeed(feed, now)),
+    pool(hosts, async (feed) => {
+      results.push(await refreshFeed(feed, now));
+    }),
   ];
   if (state.gdeltNextAt <= now) tasks.push(refreshGdelt(now));
   await Promise.all(tasks);
+  // G19: the poll line closes the cycle. `rows` is what the feeds now hold,
+  // not what this cycle added; `partial` means at least one refresh errored.
+  const failed = results.find((result) => result.outcome === "error") ?? null;
+  logEvent({
+    kind: "poll",
+    feedId: null,
+    outcome: due.length === 0 ? "skipped" : failed ? "partial" : "ok",
+    latencyMs: Date.now() - started,
+    rows: results.reduce((sum, result) => sum + result.rows, 0),
+    error: failed?.error ?? null,
+  });
+  metricsState().polls += 1;
 }
 
 /** t2469: fast lane (wires, broadcasters, physical alerts) starts first. */
@@ -939,8 +1044,11 @@ export async function snapshot(now = Date.now()): Promise<Snapshot> {
   const tBuild = Date.now();
   const built = await buildDesk(raw, state.pins, now, state.seen, undefined, fallback, yieldToLoop);
   if (process.env.DATUM_TIMING) console.error(`    snapshot buildDesk ${Date.now() - tBuild}ms rows=${raw.length}`);
-  // No server-side ceiling and no per-outlet cap: the rail carries every
-  // anchored event from the last 24h (geo-t2397u).
+  // SPEC.md:8,35: buildDesk already capped the political rail at 100 after the
+  // window filter, must-see ahead of ordinary. Take that list as-is: re-slicing
+  // or re-sorting here would split the ceiling from the ledger's rail split.
+  // There is no per-outlet cap (SPEC.md:18), so a prolific outlet keeps every
+  // row inside the 100-row volume ceiling; nothing is hidden by class.
   const events = built.rail;
   const depth = built.depth;
   const seen = new Map<string, number>();
@@ -953,8 +1061,16 @@ export async function snapshot(now = Date.now()): Promise<Snapshot> {
   const feeds = health();
   const anyOk = feeds.some((feed) => feed.ok);
   const anyFail = feeds.some((feed) => feed.error);
+  // W08-4: this revision is also the /api/events ETag, and the client's 304
+  // branch never touches `feeds`. Hash feed health beside the rows, or a feed
+  // that starts failing with unchanged content (429/403/timeout keeps its last
+  // items and stays "ok" for its freshness window) is never renamed in an open
+  // tab, so a dead source keeps looking healthy until some headline moves.
+  const feedState = feeds
+    .map((feed) => `${feed.id}:${feed.ok ? 1 : 0}:${feed.error ?? "-"}:${feed.count}`)
+    .join("|");
   const revision = createHash("sha256")
-    .update(events.map((event) => `${event.id}:${event.mustSee ? 1 : 0}:${event.lat ?? ""}`).join("|"))
+    .update(`${events.map((event) => `${event.id}:${event.mustSee ? 1 : 0}:${event.lat ?? ""}`).join("|")}|feeds|${feedState}`)
     .digest("hex")
     .slice(0, 16);
   const fetchedAt = feeds.reduce<number | null>((latest, feed) => {
@@ -1313,7 +1429,7 @@ function drain(state: Bag): void {
   if (state.okkinFlight || state.synthetic || !triagePassDue(state, Date.now())) return;
   state.okkinDrain = false;
   state.okkinIdle = false;
-  state.triagePassAt = Date.now();
+  markTriagePass(state, Date.now());
   const flight = startSlice(state);
   if (!flight) {
     state.okkinIdle = true;
@@ -1356,7 +1472,38 @@ export function hasTriageWork(state: Bag, now = Date.now()): boolean {
  * the 1 min slack of nextPassAt. A process that never ran one is due at once.
  */
 export function triagePassDue(state: Bag, now: number, env: Record<string, string | undefined> = process.env): boolean {
-  return passDue(state.triagePassAt ?? null, passIntervalMs(env), now);
+  return passDue(state.triagePassAt ?? persistedPassAt(env) ?? null, passIntervalMs(env), now);
+}
+
+/**
+ * t2799u: a restart (crash loop, deploy, reboot) must not count as "never ran a
+ * pass" and light the GPU again. The start time of the last pass is kept in
+ * data/triage-pass-at, in the production process only (tests keep it in memory).
+ */
+let persistedPassCache: number | null | undefined;
+function passAtPath(env: Record<string, string | undefined>): string {
+  return join((env.DATUM_DIR ?? process.cwd()).trim() || process.cwd(), "data", "triage-pass-at");
+}
+function persistedPassAt(env: Record<string, string | undefined> = process.env): number | null {
+  if (env.NODE_ENV !== "production") return null;
+  if (persistedPassCache !== undefined) return persistedPassCache;
+  try {
+    const value = Number(readFileSync(passAtPath(env), "utf8").trim());
+    persistedPassCache = Number.isFinite(value) && value > 0 && value <= Date.now() ? value : null;
+  } catch {
+    persistedPassCache = null;
+  }
+  return persistedPassCache;
+}
+function markTriagePass(state: Bag, now: number): void {
+  state.triagePassAt = now;
+  if (process.env.NODE_ENV !== "production") return;
+  persistedPassCache = now;
+  try {
+    writeFileSync(passAtPath(process.env), String(now));
+  } catch {
+    // Best effort: the in-memory stamp still paces this process.
+  }
 }
 
 /**
@@ -1381,10 +1528,10 @@ function cheapPass(state: Bag, items: { id: string; title: string; outlet: strin
       state.okkinAnnotationsAt = (state.okkinAnnotationsAt ?? 0) + 1;
       state.okkinSummaries = boundRecord(summaries);
       state.okkin = {
-        ran: run.okkin.ran,
-        model: run.okkin.model,
+        ran: run.okkin.ran || run.deepseek.ran,
+        model: run.okkin.model ?? (run.deepseek.ran ? "deepseek (cloud via Jev)" : null),
         error: redactText(run.okkin.error ?? run.deepseek.reason ?? "") || null,
-        classified: run.sortedLocally,
+        classified: run.sortedLocally + run.deepseekAnswered,
         unclassified: run.waiting,
         itemsPerMinute: itemsPerMinute(run.sortedLocally, run.tookMs),
         tookMs: run.tookMs,
@@ -1427,6 +1574,7 @@ function cheapPass(state: Bag, items: { id: string; title: string; outlet: strin
 
 function kick(now: number): void {
   maybeGuardDisk(now);
+  maybeLogMetrics(now);
   const state = bag();
   if (state.synthetic) return;
   const due = FEEDS.some((feed) => (state.slots.get(feed.id)?.nextAt ?? 0) <= now) || state.gdeltNextAt <= now;
@@ -1434,7 +1582,7 @@ function kick(now: number): void {
   // keep their own cadence; a pass only starts when triagePassDue says so, and
   // a drain no longer chains passes back-to-back every minute.
   if (!due && !state.okkinFlight && hasTriageWork(state, now) && triagePassDue(state, now)) {
-    state.triagePassAt = now;
+    markTriagePass(state, now);
     state.okkinFlight = startSlice(state);
     followDrain(state);
   }
@@ -1450,7 +1598,7 @@ function kick(now: number): void {
     .then(() => {
       if (!triagePassDue(bag(), Date.now())) return;
       // The pass re-publishes when annotations land; its promise is kept for tests.
-      bag().triagePassAt = Date.now();
+      markTriagePass(bag(), Date.now());
       // t2560: the ENSEMBLE_TRIAGE cheap pass is the only triage path; with it
       // unset no triage pass runs at all (the old DeepSeek split pass is gone).
       state.okkinFlight = startSlice(state) ?? state.okkinFlight;
@@ -1488,10 +1636,21 @@ export async function readSnapshot(now = Date.now()): Promise<Snapshot> {
   // t2469: when no feed body changed for 15 min, re-publish the same desk with
   // a new stamp instead of rebuilding it (the row set cannot have changed).
   if (staleRefresh()) return markQuiet(await ensureFresh(now));
+  // W05d (T01-1): a cold request that arrives while the boot publish is still
+  // building must paint the fetching view. The poller's publish flight resolves
+  // `void` (not a Snapshot), so joining it and spreading the result left a bare
+  // `freshness` stamp with no events/phase/pending. Serve the complete
+  // placeholder instead; the next poll reads the published desk.
+  const desk = deskState();
+  if (!desk.warm && desk.inflight) return fetchingSnapshot(now);
   // t2469: a cold request during a boot refresh never builds a second desk;
   // it shares the boot build's snapshot (or paints the fetching view).
   const warm = await readDesk(deskKey(), () => snapshot(now));
-  const snap = warm.snapshot;
+  // W05d: a flight can take the slot between the check above and readDesk, and
+  // that flight may be a publish (it resolves void). readDesk's type says
+  // `snapshot` can be null for exactly that join, so this read cannot spread a
+  // partial value into a page.
+  const snap = warm.snapshot ?? fetchingSnapshot(now);
   const coldMs = warm.coldMs;
   // Item 1: tag the path. A request-path build is the one that delays a page;
   // the poller's own build is invisible to a reader that serves the old desk.
@@ -1553,6 +1712,15 @@ function emptySnapshot(now: number): Snapshot {
     okkinSplit: splitWindow(splitBag(), now),
     summaries: bag().okkinSummaries ?? {},
   };
+}
+
+/**
+ * W05d: the complete cold-start view. Every field a renderer reads is present,
+ * so a first page load can paint the fetching state instead of an object that
+ * only carries `freshness` (T01-1).
+ */
+function fetchingSnapshot(now: number): Snapshot {
+  return { ...emptySnapshot(now), pending: pendingLabels(bag()) };
 }
 
 /** B5/71: the published drop ledger, without rebuilding the desk. */
@@ -1673,6 +1841,13 @@ export function triageStatus(now = Date.now()): {
   hasWork: boolean;
   due: boolean;
   intervalMs: number;
+  /** t2800u: cloud (DeepSeek via Jev) unless data/OKKIN_TAKEOVER or TRIAGE_PRIMARY_LANE=okkin. */
+  mode: "cloud" | "okkin-emergency";
+  /** Wall-clock caps (ms) of one cloud pass and one local Okkin pass, and the row cap. */
+  passBudgetMs: number;
+  okkinPassBudgetMs: number;
+  maxRows: number;
+  nextPassAt: number | null;
   passAt: number | null;
   inFlight: boolean;
   ledger: ReturnType<TriageLedger["counts"]> | null;
@@ -1692,7 +1867,12 @@ export function triageStatus(now = Date.now()): {
     hasWork: hasTriageWork(state, now),
     due: triagePassDue(state, now),
     intervalMs: passIntervalMs(process.env),
-    passAt: state.triagePassAt ?? null,
+    mode: triageMode(process.env),
+    passBudgetMs: triagePassBudgetMs(process.env),
+    okkinPassBudgetMs: okkinPassBudgetMs(process.env),
+    maxRows: triagePassMaxRows(process.env),
+    nextPassAt: nextPassAt(state.triagePassAt ?? persistedPassAt(process.env) ?? null, passIntervalMs(process.env), now),
+    passAt: state.triagePassAt ?? persistedPassAt(process.env) ?? null,
     inFlight: Boolean(state.okkinFlight),
     ledger: state.triage ? state.triage.counts(now) : null,
     lastPass: state.okkin,

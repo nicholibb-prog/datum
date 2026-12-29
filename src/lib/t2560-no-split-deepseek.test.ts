@@ -136,13 +136,8 @@ describe("t2560: source -- DeepSeek triage is reached only through the ensemble 
     expect(ensembleTriageOn({})).toBe(false);
     expect(ensembleTriageOn({ ENSEMBLE_TRIAGE: "off" })).toBe(false);
     expect(ensembleTriageOn({ ENSEMBLE_TRIAGE: "on" })).toBe(true);
-    const cache = readFileSync(join(SRC, "lib", "cache.ts"), "utf8");
-    // Production wiring: cheapPass only behind the flag, and a single
-    // `return startOkkinPass(` call site -- inside that Okkin-only branch.
-    expect(cache).toMatch(/if \(ensembleTriageOn\(\)\) return cheapPass\(state, items\);/);
-    const wiring = cache.split("\n").filter((line) => /(^|[^\w.])startOkkinPass\((?!\s*"datum)/.test(line) && !/\bfunction startOkkinPass/.test(line));
-    expect(wiring).toHaveLength(1);
-    expect(wiring[0]).toMatch(/return startOkkinPass\(items, undefined, undefined, false\)/);
+    // T04: the source-text half of this test (the wiring grep on cache.ts) now
+    // lives in source-invariants.test.ts, unchanged.
     // The ensemble line names DeepSeek as "escalated/calls"; the legacy line
     // says "deepseek=" only from the Okkin-only pass, which is always 0.
     const fake = { okkin: { model: null, calls: 0 }, newRows: 0, heldByLedger: 0, sortedLocally: 0, escalated: 0, deepseekAnswered: 0, deepseek: { calls: 0, spentTodayUsd: 0, budgetUsd: 0.1 }, waiting: 0, tookMs: 1 } as unknown as Parameters<typeof passLine>[0];

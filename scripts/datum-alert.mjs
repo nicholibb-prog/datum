@@ -70,7 +70,14 @@ export function evaluate(now, prev = {}) {
 }
 
 async function readJson(url) {
-  const response = await fetch(url, { signal: AbortSignal.timeout(4_000) });
+  // R-05: /api/health answers the full detail only to a token holder or a
+  // loopback caller; /api/triage/status is gated like every other API. This
+  // script runs on the host, so pass the token when one is configured.
+  const token = (process.env.DASH_TOKEN ?? "").trim();
+  const response = await fetch(url, {
+    signal: AbortSignal.timeout(4_000),
+    headers: token ? { "x-datum-token": token } : undefined,
+  });
   if (!response.ok) throw new Error(`${url} -> ${response.status}`);
   return response.json();
 }

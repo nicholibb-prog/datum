@@ -4,7 +4,7 @@
 //        [--burst 200] [--rounds 3] [--connections 50] [--duration 15] [--p95 1500]
 //
 // Part 1, burst: 200 requests fired at once at "/" and at "/api/events", three
-//   rounds, a fresh connection per request (the shape Nick asked for).
+//   rounds, a fresh connection per request (the worst case).
 // Part 2, keep-alive: 50 sockets reading back to back for 15 s on each route.
 // Part 3, autocannon: the same 50 connections, as a cross-check.
 // p95 is the linear-interpolation 95th percentile of per-request wall time.

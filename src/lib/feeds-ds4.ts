@@ -2,8 +2,7 @@ import type { WidenedFeed } from "@/lib/feeds-widened";
 
 /**
  * geo-t2397u ds4 widening pass (2026-11-15). Every URL below was fetched from
- * this host and answered 200 with RSS/Atom before being added; the probe log
- * is /home/oc/geo-feed/out/feeds-probe.tsv. Keys: none.
+ * this host and answered 200 with RSS/Atom before being added. Keys: none.
  */
 export const DS4_FEEDS: WidenedFeed[] = [
   // ---- t2397 geo floor: keyless feeds probed 2026-11-15 ----

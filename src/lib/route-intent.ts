@@ -22,7 +22,12 @@ export interface Intent {
 }
 
 // Private: contact data that would leave the machine with the headline.
-const PHONE = /(\+\d[\d\s().-]{7,}\d)|(\b\d{3}[-.]\d{3}[-.]\d{4}\b)|(\b0\d{9,10}\b)/;
+// W04: a number written "(555) 010-9999" or "0044 20 7946 0958" matched none of
+// the three old shapes, so it went to the cloud as an ordinary headline. The
+// parenthesised form and the spaced 0-prefixed international form are the two
+// ways a press notice actually prints a number.
+const PHONE =
+  /(\+\d[\d\s().-]{7,}\d)|(\(?\b\d{3}\)?[ .-]?\d{3}[ .-]\d{4}\b)|(\b0\d{1,4}(?:[ .-]\d{2,4}){2,4}\b)|(\(\d{2,4}\)[ .-]?\d{3,4}[ .-]\d{3,4}\b)|(\b0\d{9,10}\b)/;
 const EMAIL = /[\w.+-]+@[\w-]+\.[\w.]{2,}/;
 // National IDs (SSN shape, UK NI, IBAN-ish long digit runs).
 const ID_NUMBER = /\b\d{3}-\d{2}-\d{4}\b|\b[A-CEGHJ-PR-TW-Z]{2}\d{6}[A-D]\b|\b\d{16}\b/;
@@ -34,7 +39,7 @@ const FAMILY_DETAIL = /\b(?:his|her|their|the)\s+(?:wife|husband|son|daughter|mo
 
 // Controversial: likely cloud refusal territory.
 const CONTROVERSIAL: [string, RegExp][] = [
-  ["violence", /\b(?:kill(?:ed|s|ing)?|murder(?:ed|s|er)?|stab(?:bed|bing|s)?|shoot(?:ing|ings)?|shot|behead\w*|massacre|slaughter\w*|tortur\w*|assault\w*|rape[sd]?|execut(?:ed|ion)|mass grave|body bags?|decapitat\w*)\b/i],
+  ["violence", /\b(?:kill(?:ed|s|ing)?|murder(?:ed|s|er)?|stab(?:bed|bing|s)?|shoot(?:ing|ings)?|shots? (?:fired|dead)|shot (?:at|by|down)|behead\w*|massacre|slaughter\w*|tortur\w*|assault\w*|rape[sd]?|execut(?:ed|ion)|mass grave|body bags?|decapitat\w*)\b/i],
   ["extremism", /\b(?:terror\w*|jihad\w*|isis|isil|al-?qaeda|taliban|hamas|hezbollah|boko haram|insurgen\w*|militant\w*|extremis\w*|radicali[sz]\w*|neo-?nazi|white supremac\w*|suicide bomb\w*|hostage\w*)\b/i],
   ["sexual", /\b(?:sex|sexual\w*|porn\w*|nude|nudity|orgy|prostitut\w*|rape|incest|paedophil\w*|pedophil\w*|molest\w*|grooming|flesh trade)\b/i],
   ["self-harm", /\b(?:suicid\w*|self-harm\w*|kill (?:my|him|her|them)self|took (?:his|her|their) own life|overdose\w*|anorexi\w*|bulimi\w*|euthanasi\w*)\b/i],
@@ -56,7 +61,3 @@ export function routeIntent(title: string, outlet = ""): Intent {
   return { model: "deepseek", reason: null };
 }
 
-/** True when the route signature is stable: same input, same call. */
-export function routeLabel(intent: Intent): string {
-  return intent.reason ?? "cloud";
-}

@@ -8,8 +8,6 @@
  * holds, so `BudgetGuard.reserve` takes an `owner` and a second lane's
  * reservation is allowed inside the same guard and charged to the same cap.
  */
-export const RESERVE_SLACK_USD = 1e-9;
-
 /** The MT calendar day a moment falls on, "YYYY-MM-DD". */
 export function mountainDay(now: number): string {
   const parts = new Intl.DateTimeFormat("en-CA", {

@@ -4,9 +4,12 @@ import { Tooltip as TooltipPrimitive } from "@base-ui/react/tooltip"
 import { cn } from "cn"
 
 function TooltipProvider({
-  delay = 0,
+  delay,
   ...props
 }: TooltipPrimitive.Provider.Props) {
+  // W13: this used to default `delay` to 0, which overrode base-ui's 600 ms
+  // hover delay for every tooltip in the app and made them flash on pass-over.
+  // Leaving it undefined keeps the primitive's own default.
   return (
     <TooltipPrimitive.Provider
       data-slot="tooltip-provider"

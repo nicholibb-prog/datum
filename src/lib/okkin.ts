@@ -143,26 +143,6 @@ export interface Triage {
 }
 
 /** Installed models, newest preference first: the ~9B Okkin build when present. */
-/**
- * t2397: where Okkin found Ollama. Tries the local loopback first, then the
- * Windows host mirror named in /etc/resolv.conf (10.255.255.254 under WSL2).
- */
-export async function probeOllama(env: Env = process.env, doFetch: typeof fetch = fetch): Promise<{ origin: string; version: string } | null> {
-  const configured = (env.OLLAMA_HOST ?? "").trim();
-  const origins = configured ? [resolveOllamaOrigin(env)] : [`http://${LOOPBACK}:11434`, "http://10.255.255.254:11434"];
-  for (const origin of origins) {
-    try {
-      const response = await doFetch(`${origin}/api/version`, { headers: { accept: "application/json" }, redirect: "error", signal: AbortSignal.timeout(3_000) });
-      if (!response.ok) continue;
-      const payload = (await response.json()) as { version?: unknown };
-      return { origin, version: typeof payload.version === "string" ? payload.version : "unknown" };
-    } catch {
-      continue;
-    }
-  }
-  return null;
-}
-
 export async function installedModels(env: Env = process.env, doFetch: typeof fetch = fetch): Promise<string[]> {
   try {
     const response = await doFetch(`${resolveOllamaOrigin(env)}/api/tags`, {

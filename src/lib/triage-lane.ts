@@ -29,8 +29,6 @@ export interface LaneDecision {
   summary: string;
 }
 
-export const LANES: OkkinLane[] = ["escalate", "important", "ambiguous", "other", "local", "duplicate"];
-
 export function isEscalation(lane: OkkinLane): boolean {
   return lane === "escalate" || lane === "important" || lane === "ambiguous";
 }
