@@ -59,15 +59,20 @@ export interface FreshnessReport {
 
 export const LAG_30M_MS = 30 * 60_000;
 export const LAG_24H_MS = 24 * 60 * 60_000;
-/** t2456u: the goal is p95 under 20 minutes (was 5 min until t2456u). */
-export const P95_GOAL_MS = 20 * 60_000;
+/**
+ * The one freshness target of this desk: 95 of 100 headlines are on the map
+ * within 5 minutes of the source publishing them in its feed. No model is part
+ * of that path. The page, SPEC.md, the README and the tests all mean this number.
+ */
+export const P95_GOAL_MS = 5 * 60_000;
+export const P95_GOAL_TEXT = `${P95_GOAL_MS / 60_000} min`;
 /** Beyond this publish-to-shown lag a row is first-poll backlog, not fresh news. */
 export const BACKLOG_MS = 30 * 60_000;
 /**
  * geo-p95: how long a row our own poll fetched may count. A live feed re-serves
  * a page for minutes without a new stamp (NPR 60-90 min), and a slow feed's
  * page is all older than any cutoff. The rows this desk can actually make fast
- * wait on the 1-2 min poll and the 4 min pass, so three hours of own-poll wait
+ * wait on the 1-2 min poll, so three hours of own-poll wait
  * is counted and anything past it is history the graph handed us in bulk.
  */
 export const OWN_POLL_MS = 3 * 60 * 60_000;
@@ -130,7 +135,7 @@ export function formatLag(ms: number | null): string {
 export function freshnessLine(report: FreshnessReport): string {
   const part = (label: string, w: LagWindows) =>
     `${label} median ${formatLag(w.medianMs)} · p95 ${formatLag(w.p95Ms)} (${w.n}${w.noPublish ? ` + ${w.noPublish} no time` : ""}${w.backlog ? ` + ${w.backlog} backlog` : ""})`;
-  return `Freshness ${part("30m", report.last30m)} · ${part("24h", report.last24h)} ${report.goalMet ? "· goal met" : "· over 20 min"}`;
+  return `Freshness ${part("30m", report.last30m)} · ${part("24h", report.last24h)} ${report.goalMet ? "· goal met" : `· over ${P95_GOAL_TEXT}`}`;
 }
 
 /**

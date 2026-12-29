@@ -7,14 +7,21 @@
  * reclaimable page cache as free, so a busy disk cache cannot lock the lane out.
  */
 import { readFileSync } from "node:fs";
+import { freemem, totalmem } from "node:os";
 
 export interface MemInfo {
   totalKb: number;
   availableKb: number;
 }
 
-/** Reads /proc/meminfo; null when the file is unreadable (then: no gate). */
-export function readMemInfo(read: (path: string) => string = (path) => readFileSync(path, "utf8")): MemInfo | null {
+/** Windows reports memory that can be handed out at once as free, which is the number the gate wants. */
+function windowsMemInfo(): MemInfo {
+  return { totalKb: Math.round(totalmem() / 1024), availableKb: Math.round(freemem() / 1024) };
+}
+
+/** Reads /proc/meminfo (Linux) or asks Windows; null anywhere else (then: no gate). */
+export function readMemInfo(read: (path: string) => string = (path) => readFileSync(path, "utf8"), platform: string = process.platform): MemInfo | null {
+  if (platform === "win32") return windowsMemInfo();
   let text: string;
   try {
     text = read("/proc/meminfo");

@@ -85,7 +85,6 @@ export const WIDENED_FEEDS: WidenedFeed[] = [
   w("middleeastmonitor", "Middle East Monitor", "https://www.middleeastmonitor.com/feed/", "Middle East Monitor", "GBR", "local_press", 15),
   w("premium-times", "Premium Times", "https://www.premiumtimesng.com/feed/", "Premium Times", "NGA", "local_press", 15),
 
-  w("reuters-world", "Reuters world", G + "site:reuters.com/world&hl=en-US&gl=US&ceid=US:en", "Reuters", null, "wire", 10, "rss", "political", "en", "no"),
   w("thenewhumanitarian", "The New Humanitarian", "https://www.thenewhumanitarian.org/rss.xml", "The New Humanitarian", null, "local_press", 30),
   w("hrw", "Human Rights Watch", "https://www.hrw.org/rss/news", "Human Rights Watch", null, "local_press", 30),
   w("amnesty", "Amnesty International", "https://www.amnesty.org/en/latest/feed/", "Amnesty International", null, "local_press", 30),

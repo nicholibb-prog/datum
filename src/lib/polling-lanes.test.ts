@@ -33,7 +33,7 @@ afterEach(() => {
 /**
  * t2469: one slow or hanging source must not hold the cycle. With 4 lanes and
  * 4 requests per cycle a 12 s timeout on one host stalled the other ~120 feeds
- * well inside the 20 min goal.
+ * inside the 5 min target.
  */
 describe("parallel feed lanes (t2469)", () => {
   it("fetches many feeds in several lanes instead of one line", async () => {

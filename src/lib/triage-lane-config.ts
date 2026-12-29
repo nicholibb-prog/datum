@@ -16,8 +16,6 @@
  */
 type Env = Record<string, string | undefined>;
 
-/** Freshness goal from the brief: a row may not wait longer than this. */
-export const TRIAGE_FRESHNESS_GOAL_MS = 20 * 60_000;
 /**
  * t2799u/t2800u: triage is a cheap, spread-out job, not a 24/7 loop. One bounded
  * cloud (DeepSeek via Jev) pass every 2 hours; the interval may be tuned from

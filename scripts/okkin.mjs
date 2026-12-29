@@ -1,4 +1,10 @@
-import { spawn } from "node:child_process";
+/**
+ * Small helper for Ollama, the free local model program.
+ *
+ *   npm run okkin -- health | start | stop
+ *   npm run okkin -- summarize "headline"
+ */
+import { execFileSync, spawn } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 
 import { healthRequest, summarizeRequest } from "../src/lib/okkin.ts";
@@ -37,15 +43,19 @@ if (command === "stop") {
     process.exit(1);
   }
   const pid = Number(readFileSync(pidFile, "utf8").trim());
-  let cmdline = "";
+  let running = "";
   try {
-    cmdline = readFileSync(`/proc/${pid}/cmdline`, "utf8");
+    // What program holds that number now: a stopped Ollama's number can be reused.
+    running =
+      process.platform === "win32"
+        ? execFileSync("tasklist", ["/FI", `PID eq ${pid}`, "/NH"], { encoding: "utf8" })
+        : readFileSync(`/proc/${pid}/cmdline`, "utf8");
   } catch {
     rmSync(pidFile, { force: true });
     process.stderr.write("The recorded process is gone.\n");
     process.exit(1);
   }
-  if (!cmdline.includes("ollama")) {
+  if (!running.toLowerCase().includes("ollama")) {
     process.stderr.write("Refusing to stop a process that is not ollama.\n");
     process.exit(1);
   }

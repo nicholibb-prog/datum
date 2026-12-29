@@ -19,7 +19,7 @@ import { sourceLine, sourceLists } from "@/lib/feed-health";
 import { formatStamp, viewerZone } from "@/lib/format";
 import { pinStackFor } from "@/lib/globe-points";
 import { looksLikeSnapshot, railProgress, railProgressLine } from "@/lib/live-contract";
-import { fetchedLine, freshnessLine } from "@/lib/lag-math";
+import { fetchedLine, freshnessLine, P95_GOAL_TEXT } from "@/lib/lag-math";
 import { clockLine, countsLine, healthStatus } from "@/lib/mast-status";
 import {
   deskStateLine,
@@ -601,7 +601,7 @@ export function Dashboard({ initial }: { initial: Snapshot }) {
             <summary>Desk accounting</summary>
             <p className="ledger-line" title="Every parsed item is shown, logged as a duplicate, or logged with a reason.">{accounted}</p>
             {snap.freshness ? (
-              <p className="freshness-line" title="Source publish time to first appearance on the map. Goal: p95 under 20 min.">
+              <p className="freshness-line" title={`From the source publishing a headline to it appearing here. Goal: 95 of 100 within ${P95_GOAL_TEXT}.`}>
                 {freshnessLine(snap.freshness)}
                 <span className="fetch-line" title="Published to first fetch: the part of the wait that polling can fix."> · {fetchedLine(snap.freshness)}</span>
               </p>

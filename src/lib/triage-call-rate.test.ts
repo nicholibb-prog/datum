@@ -4,15 +4,18 @@
 import { describe, expect, it } from "vitest";
 
 import { OKKIN_KICK_MS } from "@/lib/cache";
-import { SLOW_MIN_INTERVAL_MS } from "@/lib/freshness";
+import { feedTimeoutMs } from "@/lib/feeds";
+import { jitterCeiling, SLOW_MIN_INTERVAL_MS } from "@/lib/freshness";
 import { P95_GOAL_MS } from "@/lib/lag-math";
 import { TRIAGE_RETRY_MAX_DEFAULT } from "@/lib/triage-ledger";
 
 describe("sorting by model never delays a row", () => {
-  it("keeps a new row on the map inside the 20 min goal from one slow-lane poll", () => {
-    const worstFetch = SLOW_MIN_INTERVAL_MS + 120_000; // cadence + jitter cap
-    const triage = TRIAGE_RETRY_MAX_DEFAULT * 30_000;
-    expect(worstFetch + triage).toBeLessThan(P95_GOAL_MS);
+  it("puts a new row on the map inside the freshness target even from the slowest poll", () => {
+    // The longest wait for a feed that answers: a whole cycle, its jitter and a
+    // slow reply. No model is asked before a row is shown.
+    const slowestReply = feedTimeoutMs({ outletClass: "official" });
+    const worst = SLOW_MIN_INTERVAL_MS + jitterCeiling(SLOW_MIN_INTERVAL_MS) + slowestReply;
+    expect(worst).toBeLessThan(P95_GOAL_MS);
   });
 
   it("counts a rows already-sorted latency: no triage wait once the ledger holds it", () => {

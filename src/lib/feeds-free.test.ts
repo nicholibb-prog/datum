@@ -21,6 +21,17 @@ describe("t2548 free sources", () => {
     for (const feed of FREE_FEEDS) expect(registered).toContain(feed.id);
   });
 
+  it("never lists one address twice, whatever its id or trailing slash", () => {
+    const seen = new Map<string, string>();
+    for (const feed of FEEDS) {
+      const url = new URL(feed.url);
+      const key = `${url.hostname.replace(/^www\./, "")}${url.pathname.replace(/\/$/, "")}${url.search}`;
+      expect(seen.get(key), `${feed.id} is the same address as ${seen.get(key)}`).toBeUndefined();
+      seen.set(key, feed.id);
+    }
+    expect(FEEDS.length).toBeGreaterThan(110);
+  });
+
   it("rejects a URL that carries a key or a signup token", () => {
     const base = { id: "x", label: "x", outlet: "x", outletCountry: null, outletClass: "local_press" as const, minutes: 20 };
     expect(freeFeedOk({ ...base, url: "https://a.example/rss?api_key=1" })).toBe(false);

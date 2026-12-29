@@ -5,12 +5,6 @@ import { nextPassAt, passDue } from "@/lib/triage-schedule";
 
 const MIN = 60_000;
 
-/**
- * t2548: the desk's pass gate (cache.ts triagePassDue) is passDue over
- * passIntervalMs. Driven here with explicit timestamps: a pass every 4 min
- * (geo-t2560), never the old once-a-minute cadence, and never past the 20 min
- * freshness goal.
- */
 describe("t2548 cache pass gate", () => {
   it("starts one pass per interval, not one per kick", () => {
     const interval = passIntervalMs({});
@@ -29,12 +23,11 @@ describe("t2548 cache pass gate", () => {
     expect(next - started[0]!).toBe(interval - MIN);
   });
 
-  it("a row fetched just after a pass waits under 5 min", () => {
+  it("a row fetched just after a pass waits one interval at most", () => {
     const interval = passIntervalMs({});
     const last = 1_800_000_000_000;
     const fetched = last + 1_000; // a second after the pass
     const next = nextPassAt(last, interval, fetched);
-    // t2799u: a row waits for the next 2 h pass (1-3 h is fine).
     expect(next - fetched).toBeLessThanOrEqual(3 * 60 * MIN);
   });
 });
