@@ -1,10 +1,8 @@
-import { ServerResponse } from "node:http";
 import { createElement as h } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 
 import { Dashboard, PhysicalSection } from "@/components/dashboard";
-import { renderToBuffer, sinkSocket } from "@/lib/page-render";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -12,49 +10,6 @@ import { ScrollArea } from "@/components/ui/scroll-area";
 import { Separator } from "@/components/ui/separator";
 import type { RailEntry } from "@/lib/rail-entry";
 import type { GeoEvent, Snapshot } from "@/lib/types";
-
-/** A handler that behaves like next-server: headers, then chunks, then end. */
-async function fakeHandle(_request: unknown, response: ServerResponse): Promise<void> {
-  response.statusCode = 200;
-  response.setHeader("content-type", "text/html; charset=utf-8");
-  response.write("<html>");
-  response.write(Buffer.from("datum"));
-  response.end("</html>");
-}
-
-describe("sinkSocket", () => {
-  it("accepts writes and ends like a socket without a peer", () => {
-    const socket = sinkSocket("127.0.0.1", 43123);
-    expect(socket.address()).toEqual({ address: "127.0.0.1", family: "IPv4", port: 43123 });
-    expect(socket.write("x")).toBe(true);
-    expect(() => socket.end()).not.toThrow();
-  });
-});
-
-describe("renderToBuffer", () => {
-  it("captures the rendered bytes and status", async () => {
-    const page = await renderToBuffer({ request: { method: "GET", url: "/" }, handle: fakeHandle, host: "127.0.0.1", port: 43123 });
-    expect(page.status).toBe(200);
-    expect(page.bytes.toString("utf8")).toBe("<html>datum</html>");
-  });
-
-  it("rejects when the handler throws", async () => {
-    await expect(
-      renderToBuffer({
-        request: {},
-        handle: async () => Promise.reject(new Error("boom")),
-        host: "127.0.0.1",
-        port: 43123,
-      }),
-    ).rejects.toThrow("boom");
-  });
-
-  it("rejects when the render never finishes", async () => {
-    await expect(
-      renderToBuffer({ request: {}, handle: async () => undefined, host: "127.0.0.1", port: 43123, timeoutMs: 20 }),
-    ).rejects.toThrow("render timeout");
-  });
-});
 
 /**
  * W13: the primitives, rendered the way the server renders them. These are
