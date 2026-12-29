@@ -6,7 +6,7 @@ type Env = Record<string, string | undefined>;
 
 /**
  * The longest a headline waits for a pass: 2 hours, or 45 s to 3 h with
- * DATUM_TRIAGE_INTERVAL_MS (or the older TRIAGE_PASS_INTERVAL_MS). Claude is
+ * DATUM_TRIAGE_INTERVAL_MS (or the older TRIAGE_PASS_INTERVAL_MS). DeepSeek is
  * asked sooner when a full batch is waiting; the local model never is, so the
  * graphics card stays cool.
  */
@@ -22,9 +22,10 @@ export const OKKIN_NUM_CTX_DEFAULT = 2048;
 export const OKKIN_NUM_PREDICT_DEFAULT = 512;
 export const OKKIN_KEEP_ALIVE_DEFAULT = "20s";
 
-export const CLAUDE_MODEL_DEFAULT = "claude-haiku-5-5";
-export const CLAUDE_DAILY_BUDGET_USD_DEFAULT = 0.1;
-export const CLAUDE_BATCH_SIZE_DEFAULT = 25;
+export const DEEPSEEK_MODEL = "deepseek-ai/DeepSeek-V4.1-Flash-1017";
+export const DEEPSEEK_DAILY_BUDGET_USD_DEFAULT = 0.1;
+export const DEEPSEEK_BATCH_SIZE_DEFAULT = 25;
+export const DEEPSEEK_CONCURRENCY_DEFAULT = 1;
 
 export const TRIAGE_LEDGER_MAX_DAYS_DEFAULT = 30;
 export const TRIAGE_LEDGER_MAX_ENTRIES_DEFAULT = 20_000;
@@ -61,22 +62,17 @@ export function triagePassMaxRows(env: Env = process.env): number {
 
 const isOff = (raw: string | undefined): boolean => ["off", "0", "false", "no"].includes((raw ?? "").trim().toLowerCase());
 
-/**
- * Why Claude is not used, or null when it is. It needs a key and nothing else;
- * TRIAGE_CLOUD_LANE=off turns it off without removing the key.
- */
-export function claudeOff(env: Env = process.env): "no-key" | "switched-off" | null {
-  if (isOff(env.TRIAGE_CLOUD_LANE) || isOff(env.ENSEMBLE_TRIAGE)) return "switched-off";
-  return (env.ANTHROPIC_API_KEY ?? "").trim() === "" ? "no-key" : null;
+/** DeepSeek is asked unless ENSEMBLE_TRIAGE=off. */
+export function cloudOff(env: Env = process.env): boolean {
+  return isOff(env.ENSEMBLE_TRIAGE);
 }
 
-/** Claude does the sorting when it is set up; TRIAGE_PRIMARY_LANE=okkin gives the work to the local model. */
-export function triagePrimaryLane(env: Env = process.env): "claude" | "okkin" {
-  if (["okkin", "local"].includes((env.TRIAGE_PRIMARY_LANE ?? "").trim().toLowerCase())) return "okkin";
-  return claudeOff(env) ? "okkin" : "claude";
+/** Cloud (DeepSeek via Jev) is the primary lane; TRIAGE_PRIMARY_LANE=okkin makes local primary. */
+export function triagePrimaryLane(env: Env = process.env): "deepseek" | "okkin" {
+  return cloudOff(env) || (env.TRIAGE_PRIMARY_LANE ?? "").trim().toLowerCase() === "okkin" ? "okkin" : "deepseek";
 }
 
-/** Local Okkin may take over automatically when Claude is down or its budget is spent (default on). */
+/** Local Okkin may take over automatically when DeepSeek is down or its budget is spent (default on). */
 export function okkinFallbackOn(env: Env = process.env): boolean {
   return !isOff(env.TRIAGE_OKKIN_FALLBACK);
 }
@@ -119,41 +115,24 @@ export function geoBatchTimeoutMs(rows: number, env: Env = process.env): number 
   return Math.max(60_000, Math.min(300_000, fixed + perRow * Math.max(1, rows)));
 }
 
-/**
- * Settings from the DeepSeek days that still count under their new name. They
- * go away in the next release; until then the desk says so once at start.
- */
-export const OLD_NAMES = {
-  DEEPSEEK_DAILY_BUDGET_USD: "CLAUDE_DAILY_BUDGET_USD",
-  DEEPSEEK_BATCH_SIZE: "CLAUDE_BATCH_SIZE",
-  CREW_MODEL: "CLAUDE_TRIAGE_MODEL",
-  ENSEMBLE_TRIAGE: "TRIAGE_CLOUD_LANE",
-} as const;
-
-export function oldNamesInUse(env: Env = process.env): string[] {
-  return Object.entries(OLD_NAMES)
-    .filter(([old, name]) => (env[old] ?? "").trim() !== "" && (env[name] ?? "").trim() === "")
-    .map(([old, name]) => `${old} is now called ${name}`);
+/** The model asked for. Jev has the last word: it puts its own model name in the call. */
+export function deepseekModel(env: Env = process.env): string {
+  return (env.CREW_MODEL ?? "").trim() || DEEPSEEK_MODEL;
 }
 
-const either = (value: string | undefined, old: string | undefined): string | undefined => ((value ?? "").trim() !== "" ? value : old);
-
-/** The model id. An old CREW_MODEL counts only if it names a Claude model. */
-export function claudeModel(env: Env = process.env): string {
-  const own = (env.CLAUDE_TRIAGE_MODEL ?? "").trim();
-  if (own) return own;
-  const old = (env.CREW_MODEL ?? "").trim();
-  return old.startsWith("claude-") ? old : CLAUDE_MODEL_DEFAULT;
-}
-
-/** The most Claude may cost per day (midnight to midnight, US Mountain Time). */
-export function claudeDailyBudgetUsd(env: Env = process.env): number {
-  return num(either(env.CLAUDE_DAILY_BUDGET_USD, env.DEEPSEEK_DAILY_BUDGET_USD), CLAUDE_DAILY_BUDGET_USD_DEFAULT, 0, 5);
+/** Hard daily DeepSeek cap, USD per Mountain Time calendar day. */
+export function deepseekDailyBudgetUsd(env: Env = process.env): number {
+  return num(env.DEEPSEEK_DAILY_BUDGET_USD, DEEPSEEK_DAILY_BUDGET_USD_DEFAULT, 0, 5);
 }
 
 /** Headlines per call. A call waits until it is full or the pass interval is up. */
-export function claudeBatchSize(env: Env = process.env): number {
-  return Math.floor(num(either(env.CLAUDE_BATCH_SIZE, env.DEEPSEEK_BATCH_SIZE), CLAUDE_BATCH_SIZE_DEFAULT, 1, 50));
+export function deepseekLaneBatchSize(env: Env = process.env): number {
+  return Math.floor(num(env.DEEPSEEK_BATCH_SIZE, DEEPSEEK_BATCH_SIZE_DEFAULT, 1, 50));
+}
+
+/** One call in flight by default: a cheap lane, not a fan-out. */
+export function deepseekLaneConcurrency(env: Env = process.env): number {
+  return Math.floor(num(env.DEEPSEEK_LANE_CONCURRENCY, DEEPSEEK_CONCURRENCY_DEFAULT, 1, 4));
 }
 
 export function ledgerMaxDays(env: Env = process.env): number {
@@ -170,12 +149,12 @@ export interface PriceSheet {
   outputPerM: number;
 }
 
-/** Claude Haiku 5.5 list price. Change both when you change the model. */
-export const CLAUDE_HAIKU_PRICE: PriceSheet = { inputPerM: 0.1, outputPerM: 0.5 };
+/** DeepInfra's price for DEEPSEEK_MODEL (Dec 2026). Used when a reply gives tokens but no cost. */
+export const DEEPSEEK_FLASH_PRICE: PriceSheet = { inputPerM: 0.098, outputPerM: 0.294 };
 
-export function claudePrice(env: Env = process.env): PriceSheet {
+export function deepseekPrice(env: Env = process.env): PriceSheet {
   return {
-    inputPerM: num(env.CLAUDE_INPUT_USD_PER_M, CLAUDE_HAIKU_PRICE.inputPerM, 0, 100),
-    outputPerM: num(env.CLAUDE_OUTPUT_USD_PER_M, CLAUDE_HAIKU_PRICE.outputPerM, 0, 500),
+    inputPerM: num(env.DEEPSEEK_INPUT_USD_PER_M, DEEPSEEK_FLASH_PRICE.inputPerM, 0, 100),
+    outputPerM: num(env.DEEPSEEK_OUTPUT_USD_PER_M, DEEPSEEK_FLASH_PRICE.outputPerM, 0, 100),
   };
 }

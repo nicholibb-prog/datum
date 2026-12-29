@@ -2,9 +2,9 @@
  * One triage pass: ask a model to sort the headlines the ledger does not hold.
  *
  *   1. take the rows without an answer, in the order given, up to the pass cap;
- *   2. send them to Claude in full batches, each reserved against the hard
+ *   2. send them to DeepSeek in full batches, each reserved against the hard
  *      daily budget first and settled at what it really cost;
- *   3. if Claude is down or its budget is spent, the free local model covers
+ *   3. if DeepSeek is down or its budget is spent, the free local model covers
  *      a bounded slice (or it does the whole pass, when it is the primary lane);
  *   4. bank the answers in the ledger, so a row is never asked twice.
  *
@@ -15,7 +15,7 @@
  * stops asking it. The rows wait without using up a try. Only a row whose own
  * answer is missing from a good reply counts one.
  */
-import { claudeBatch, claudeCeilingUsd } from "@/lib/claude-lane";
+import { deepseekBatch, deepseekCeilingUsd } from "@/lib/deepseek-lane";
 import type { Triage } from "@/lib/types";
 import { LaneHealth, type LaneFailure } from "@/lib/lane-health";
 import { holdsPrivateDetail } from "@/lib/privacy-gate";
@@ -25,7 +25,7 @@ import { budgetPathFor } from "@/lib/triage-paths";
 import { trimEntries } from "@/lib/triage-ledger-bound";
 import { laneModels, pickLaneModel, runLaneBatches, unloadModel } from "@/lib/triage-okkin-lane";
 import { ramGate, readMemInfo, type MemInfo } from "@/lib/triage-ram";
-import { claudeBatchSize, claudeDailyBudgetUsd, ledgerMaxDays, ledgerMaxEntries, okkinFallbackOn, okkinPassBudgetMs, okkinRamLimitPct, triagePassBudgetMs, triagePassMaxRows, triagePrimaryLane } from "@/lib/triage-lane-config";
+import { deepseekLaneBatchSize, deepseekDailyBudgetUsd, ledgerMaxDays, ledgerMaxEntries, deepseekLaneConcurrency, okkinFallbackOn, okkinPassBudgetMs, okkinRamLimitPct, triagePassBudgetMs, triagePassMaxRows, triagePrimaryLane } from "@/lib/triage-lane-config";
 import type { TriageLedger } from "@/lib/triage-ledger";
 import { existsSync } from "node:fs";
 import { join } from "node:path";
@@ -78,9 +78,9 @@ export interface LaneOptions {
 export type TriageMode = "cloud" | "local";
 
 /**
- * Which lane does the work: Claude when it is set up, else the local model. The
- * file data/OKKIN_TAKEOVER (npm run triage -- local) or TRIAGE_PRIMARY_LANE=okkin
- * gives the work to the local model.
+ * Which lane does the work: DeepSeek through Jev, unless the file
+ * data/OKKIN_TAKEOVER (npm run triage -- local), TRIAGE_PRIMARY_LANE=okkin or
+ * ENSEMBLE_TRIAGE=off gives the work to the local model.
  */
 export function triageMode(env: Env = process.env): TriageMode {
   const dir = (env.DATUM_DIR ?? process.cwd()).trim() || process.cwd();
@@ -89,7 +89,7 @@ export function triageMode(env: Env = process.env): TriageMode {
 }
 
 export function defaultBudget(env: Env = process.env): BudgetGuard {
-  return new BudgetGuard(budgetPathFor(env), claudeDailyBudgetUsd(env));
+  return new BudgetGuard(budgetPathFor(env), deepseekDailyBudgetUsd(env));
 }
 
 export async function runTriageLane(rows: LaneRow[], options: LaneOptions): Promise<LaneResult> {
@@ -197,7 +197,7 @@ async function localLane(rows: LaneRow[], ctx: PassContext): Promise<void> {
   try {
     const run = await runLaneBatches(rows, { env, doFetch, sleep: ctx.sleep, model, now: () => Date.now(), deadlineMs: Date.now() + okkinPassBudgetMs(env) });
     result.local = { ran: true, model, failure: run.failure, calls: run.calls };
-    result.sortedLocally = run.decisions.size;
+    result.sortedLocally += run.decisions.size;
     for (const [id, decision] of run.decisions) result.answers.set(id, laneAsTriage(decision));
     if (run.failure) health.fail("local", run.failure, now);
     else health.ok("local", now);
@@ -209,7 +209,7 @@ async function localLane(rows: LaneRow[], ctx: PassContext): Promise<void> {
 /** Smaller batches one pass may make out of a batch that got no usable reply. */
 const MAX_SPLITS = 12;
 
-/** Claude: one call at a time, stopped by the first failure, the budget or the clock. */
+/** DeepSeek: one call at a time (DEEPSEEK_LANE_CONCURRENCY), stopped by the first failure, the budget or the clock. */
 async function cloudLane(offered: LaneRow[], ctx: PassContext, flush: boolean): Promise<void> {
   const { env, now, doFetch, ledger, budget, result, health } = ctx;
   // The only way to the cloud call below, and nothing private gets past it.
@@ -218,61 +218,74 @@ async function cloudLane(offered: LaneRow[], ctx: PassContext, flush: boolean): 
     result.cloud.failure = health.get("cloud").failure;
     return;
   }
-  const size = claudeBatchSize(env);
+  const size = deepseekLaneBatchSize(env);
   const queue: LaneRow[][] = [];
   for (let index = 0; index < rows.length; index += size) {
     const batch = rows.slice(index, index + size);
     if (flush || batch.length === size) queue.push(batch);
   }
   let splits = 0;
-  while (queue.length > 0 && Date.now() < ctx.deadline) {
-    const batch = queue.shift()!;
-    const ceiling = claudeCeilingUsd(batch, env);
-    const reservation = budget.reserve(ceiling, now);
-    if (!reservation) {
-      result.cloud.budgetSpent = true;
-      break;
-    }
-    result.cloud.ran = true;
-    result.cloud.calls += 1;
-    const reply = await claudeBatch(batch, env, doFetch);
-    // A call that may have been billed without an answer keeps its reservation.
-    budget.settle(reservation, reply.costUsd ?? ceiling);
-    if (reply.kind === "down") {
-      // The lane is down, not these rows: they wait, and no try is counted.
-      result.cloud.failure = reply.failure;
-      health.fail("cloud", reply.failure, now);
-      break;
-    }
-    if (reply.kind === "answers") {
-      health.ok("cloud", now);
-      for (const row of batch) {
-        const triage = reply.byId.get(row.id);
-        // A good reply that skipped this row: that is about the row.
-        if (!triage) ledger.markFailed(row.id, now);
-        else {
-          result.answers.set(row.id, triage);
-          result.cloudAnswered += 1;
-        }
+  let stop = false;
+  const work = async (): Promise<void> => {
+    while (!stop && queue.length > 0 && Date.now() < ctx.deadline) {
+      const batch = queue.shift()!;
+      const ceiling = deepseekCeilingUsd(batch, env);
+      const reservation = budget.reserve(ceiling, now);
+      if (!reservation) {
+        result.cloud.budgetSpent = true;
+        stop = true;
+        break;
       }
-      continue;
+      result.cloud.ran = true;
+      result.cloud.calls += 1;
+      const reply = await deepseekBatch(batch, env, doFetch);
+      // A call that may have been billed without an answer keeps its reservation.
+      budget.settle(reservation, reply.costUsd ?? ceiling);
+      if (reply.kind === "down") {
+        // The lane is down, not these rows: they wait, and no try is counted.
+        result.cloud.failure = reply.failure;
+        health.fail("cloud", reply.failure, now);
+        if (reply.local?.size) {
+          // Jev's local model answered in its place. The labels stand, under its name.
+          for (const [id, triage] of reply.local) result.answers.set(id, triage);
+          result.sortedLocally += reply.local.size;
+          health.ok("local", now);
+        }
+        stop = true;
+        break;
+      }
+      if (reply.kind === "answers") {
+        if (!stop) health.ok("cloud", now);
+        for (const row of batch) {
+          const triage = reply.byId.get(row.id);
+          // A good reply that skipped this row: that is about the row.
+          if (!triage) ledger.markFailed(row.id, now);
+          else {
+            result.answers.set(row.id, triage);
+            result.cloudAnswered += 1;
+          }
+        }
+        continue;
+      }
+      if (batch.length === 1) {
+        // Down to the one headline that causes it. A refusal will not change, so it
+        // keeps its word-rule label for good; anything else counts one try.
+        if (reply.why === "refusal") ledger.markRefused(batch[0]!.id, now);
+        else ledger.markFailed(batch[0]!.id, now);
+        continue;
+      }
+      if (splits >= MAX_SPLITS) {
+        // Not one odd headline but every reply: stop paying for them.
+        result.cloud.failure = { kind: "bad-reply", detail: reply.why };
+        health.fail("cloud", result.cloud.failure, now);
+        stop = true;
+        break;
+      }
+      splits += 1;
+      const half = Math.ceil(batch.length / 2);
+      queue.unshift(batch.slice(0, half), batch.slice(half));
     }
-    if (batch.length === 1) {
-      // Down to the one headline that causes it. A refusal will not change, so it
-      // keeps its word-rule label for good; anything else counts one try.
-      if (reply.why === "refusal") ledger.markRefused(batch[0]!.id, now);
-      else ledger.markFailed(batch[0]!.id, now);
-      continue;
-    }
-    if (splits >= MAX_SPLITS) {
-      // Not one odd headline but every reply: stop paying for them.
-      result.cloud.failure = { kind: "bad-reply", detail: reply.why };
-      health.fail("cloud", result.cloud.failure, now);
-      break;
-    }
-    splits += 1;
-    const half = Math.ceil(batch.length / 2);
-    queue.unshift(batch.slice(0, half), batch.slice(half));
-  }
+  };
+  await Promise.all(Array.from({ length: deepseekLaneConcurrency(env) }, work));
   result.cloud.spentTodayUsd = budget.snapshot(now).spentUsd;
 }

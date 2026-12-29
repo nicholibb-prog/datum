@@ -10,7 +10,6 @@
     "prestart": "node scripts/preflight.mjs",
     "start": "node --experimental-strip-types --disable-warning=MODULE_TYPELESS_PACKAGE_JSON scripts/next-bind.mjs start",
     "okkin": "node --experimental-strip-types --disable-warning=MODULE_TYPELESS_PACKAGE_JSON scripts/okkin.mjs",
-    "watch": "node scripts/datum-alert.mjs --watch",
     "triage": "node --experimental-strip-types --disable-warning=MODULE_TYPELESS_PACKAGE_JSON scripts/triage.mjs",
     "lint": "eslint",
     "typecheck": "tsc --noEmit",
@@ -22,7 +21,6 @@
     "scan:bundle": "node scripts/scan-bundle-secrets.mjs"
   },
   "dependencies": {
-    "@anthropic-ai/sdk": "^1.25.0",
     "@base-ui/react": "^1.9.0",
     "class-variance-authority": "^0.7.1",
     "cn": "^0.5.2",

@@ -35,7 +35,7 @@ export interface TriageEntry {
 }
 
 /** A verdict as it sits in the file: label, who gave it, why, and whether it is world news. */
-type StoredVerdict = [label: string, by: "claude" | "local", why: string, geo: Triage["geo"]];
+type StoredVerdict = [label: string, by: "deepseek" | "local", why: string, geo: Triage["geo"]];
 
 function toStored(verdict: Triage | undefined): StoredVerdict | undefined {
   return verdict?.classifiedBy ? [verdict.category, verdict.classifiedBy, verdict.summary, verdict.geo] : undefined;
@@ -44,7 +44,7 @@ function toStored(verdict: Triage | undefined): StoredVerdict | undefined {
 function fromStored(raw: unknown): Triage | undefined {
   if (!Array.isArray(raw)) return undefined;
   const [category, by, summary, geo] = raw as unknown[];
-  if (typeof category !== "string" || typeof summary !== "string" || (by !== "claude" && by !== "local") || (geo !== "yes" && geo !== "no" && geo !== "unknown")) return undefined;
+  if (typeof category !== "string" || typeof summary !== "string" || (by !== "deepseek" && by !== "local") || (geo !== "yes" && geo !== "no" && geo !== "unknown")) return undefined;
   return { geo, category, countries: [], summary, classified: true, classifiedBy: by };
 }
 

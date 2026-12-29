@@ -34,7 +34,7 @@ export default defineConfig({
         branches: 86,
         "src/lib/assemble.ts": { lines: 98, branches: 88 },
         "src/lib/cache.ts": { lines: 93, branches: 84 },
-        "src/lib/claude-lane.ts": { lines: 98, branches: 87 },
+        "src/lib/deepseek-lane.ts": { lines: 98, branches: 87 },
         "src/lib/must-see.ts": { lines: 98, branches: 95 },
         "src/lib/offline.ts": { lines: 98, branches: 95 },
         "src/lib/places.ts": { lines: 98, branches: 82 },

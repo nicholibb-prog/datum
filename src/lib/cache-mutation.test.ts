@@ -101,7 +101,6 @@ afterEach(() => {
   vi.restoreAllMocks();
   delete process.env.DATUM_METRICS;
   delete process.env.TRIAGE_PRIMARY_LANE;
-  delete process.env.ANTHROPIC_API_KEY;
   delete process.env.OKKIN_RAM_LIMIT_PCT;
   delete process.env.OKKIN_COOLDOWN_MS;
   delete process.env.TRIAGE_PASS_INTERVAL_MS;
@@ -217,7 +216,7 @@ describe("cache: feed health boundary", () => {
 describe("cache: scheduler predicates", () => {
   const now = 1_000_000_000_000;
 
-  const KEY = { ANTHROPIC_API_KEY: "test-key", DATUM_DIR: "/nonexistent-datum" };
+  const KEY = { DATUM_DIR: "/nonexistent-datum" };
   const desk = (over: Record<string, unknown> = {}) => ({ lanes: new LaneHealth(), budget: new BudgetGuard(null, 0.1), triagePassAt: now, ...over }) as never;
 
   it("starts no pass when nothing is waiting, however long it has been", () => {
@@ -232,7 +231,7 @@ describe("cache: scheduler predicates", () => {
     expect(passReason(desk(), now + MIN, 1, { ...KEY, TRIAGE_PASS_INTERVAL_MS: String(MIN) })).toBe("interval");
   });
 
-  it("sends a full batch to Claude without waiting for the interval, but not in a burst", () => {
+  it("sends a full batch to DeepSeek without waiting for the interval, but not in a burst", () => {
     expect(passReason(desk(), now + FULL_BATCH_GAP_MS - 1, 25, KEY)).toBeNull();
     expect(passReason(desk(), now + FULL_BATCH_GAP_MS, 25, KEY)).toBe("batch");
     // The local model keeps to the interval, so the graphics card stays cool.
@@ -244,7 +243,6 @@ describe("cache: scheduler predicates", () => {
 
   it("asks about what a reader sees, what is sealed, and what the word rules could not place", () => {
     const event = (id: string, over: Record<string, unknown> = {}) => ({ id, title: `Title ${id}`, outlet: "Wire", mustSee: false, category: "conflict", seenAt: new Date(now - HOUR).toISOString(), ...over });
-    process.env.ANTHROPIC_API_KEY = "test-key";
     const bag = {
       railIds: new Set(["rail-old", "rail-new", "sealed"]),
       triage: { holdOff: (id: string) => id === "answered" },

@@ -25,7 +25,7 @@ export function startServer({ root, port, log = [] }) {
   if (port === LIVE_PORT) throw new Error(`port ${port} is the live desk; pick another`);
   const env = { ...process.env, DATUM_SEED: "1", NEXT_TELEMETRY_DISABLED: "1", NODE_ENV: "production" };
   // The checks open the page without a token, and must not reach a model.
-  for (const name of ["DASH_TOKEN", "ANTHROPIC_API_KEY"]) delete env[name];
+  for (const name of ["DASH_TOKEN", "CREW_BRIDGE_TOKEN"]) delete env[name];
   const child = spawn(process.execPath, [require.resolve("next/dist/bin/next"), "start", "-H", "127.0.0.1", "-p", String(port)], {
     cwd: root,
     env,

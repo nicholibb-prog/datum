@@ -162,6 +162,6 @@ describe("events path (SPEC.md)", () => {
   it("the /api/events route imports no model or triage module", () => {
     const source = readFileSync(new URL("../app/api/events/route.ts", import.meta.url), "utf8");
     expect(source).toMatch(/readSnapshot/);
-    expect(source).not.toMatch(/from "@\/lib\/(okkin|claude-lane|triage)/);
+    expect(source).not.toMatch(/from "@\/lib\/(okkin|deepseek-lane|jev-token|triage)/);
   });
 });

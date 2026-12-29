@@ -20,7 +20,16 @@ export type LaneFailureKind =
   | "unreachable"
   | "no-model"
   | "memory"
-  | "bad-reply";
+  | "bad-reply"
+  /* Only on the way through Jev: */
+  | "not-running"
+  | "door"
+  | "bad-address"
+  | "no-key"
+  | "stopped"
+  | "offline"
+  | "handed-over"
+  | "jev-failed";
 
 export interface LaneFailure {
   kind: LaneFailureKind;

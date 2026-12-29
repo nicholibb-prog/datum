@@ -30,7 +30,7 @@ describe("B7/148 items per minute", () => {
       mode: "cloud+local",
       tookMs: 9_000,
     } satisfies LaneResult);
-    expect(line).toContain('cloud-down="Claude is out of credit"');
+    expect(line).toContain('cloud-down="DeepSeek is out of credit"');
     expect(line).not.toContain("local-down");
     expect(line).toContain("spent=0.0417/0.10");
   });

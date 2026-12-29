@@ -26,7 +26,7 @@ function raw(title: string, url: string, triage?: RawItem["triage"]): RawItem {
 }
 
 describe("no drops", () => {
-  it("keeps a model verdict (Claude or the local model) even when the model says geo=no", async () => {
+  it("keeps a model verdict (DeepSeek or the local model) even when the model says geo=no", async () => {
     const items = [
       raw("Minister reached at home after the leak", "https://example.org/private-1", {
         geo: "no",

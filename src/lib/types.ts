@@ -14,7 +14,7 @@ export type Layer = "political" | "physical";
 export type Corroboration = "single" | "multi";
 
 /** Who labelled a headline: a model, the built-in word rules, or nobody yet. */
-export type Classification = "claude" | "local" | "rules" | "unclassified";
+export type Classification = "deepseek" | "local" | "rules" | "unclassified";
 
 /** One label for a headline, whoever gave it. */
 export interface Triage {
@@ -26,7 +26,7 @@ export interface Triage {
   summary: string;
   /** False when the word rules stood in for a model. */
   classified: boolean;
-  classifiedBy?: "claude" | "local";
+  classifiedBy?: "deepseek" | "local";
 }
 
 export interface EventSource {

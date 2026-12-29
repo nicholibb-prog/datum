@@ -17,7 +17,7 @@ import { METRICS_WINDOW_MS, logEvent, metricsEnabled, metricsLine, type LogOutco
 import { redactError, redactText } from "@/lib/redact";
 import type { BudgetGuard } from "@/lib/triage-budget";
 import { nextPassAt, passDue } from "@/lib/triage-schedule";
-import { claudeBatchSize, claudeModel, claudeOff, oldNamesInUse, okkinFallbackOn, okkinPassBudgetMs, passIntervalMs, triagePassBudgetMs, triagePassMaxRows } from "@/lib/triage-lane-config";
+import { cloudOff, deepseekLaneBatchSize, deepseekModel, okkinFallbackOn, okkinPassBudgetMs, passIntervalMs, triagePassBudgetMs, triagePassMaxRows } from "@/lib/triage-lane-config";
 import { defaultBudget, runTriageLane, triageMode } from "@/lib/triage-lane-run";
 import { itemsPerMinute, passLine } from "@/lib/triage-pass";
 import { mayFetch, newFetchBudget, recordFetch, type FetchBudget } from "@/lib/fetch-budget";
@@ -1085,7 +1085,7 @@ export const FULL_BATCH_GAP_MS = 5 * 60_000;
 /**
  * Why a triage pass should start now, or null.
  *
- *   batch      Claude is in use and a full batch is waiting
+ *   batch      DeepSeek is in use and a full batch is waiting
  *   interval   something is waiting and the longest wait is up
  *   recovered  the lane in use failed, has rested, and is worth one test
  *
@@ -1097,7 +1097,7 @@ export function passReason(state: Bag, now: number, waiting: number, env: Record
   if (passDue(last, passIntervalMs(env), now)) return "interval";
   const primary: LaneName = triageMode(env) === "cloud" ? "cloud" : "local";
   if (state.lanes.get(primary).failure !== null) return state.lanes.resting(primary, now) ? null : "recovered";
-  if (primary !== "cloud" || waiting < claudeBatchSize(env) || budgetOf(state).snapshot(now).paused) return null;
+  if (primary !== "cloud" || waiting < deepseekLaneBatchSize(env) || budgetOf(state).snapshot(now).paused) return null;
   return last === null || now - last >= FULL_BATCH_GAP_MS ? "batch" : null;
 }
 
@@ -1157,7 +1157,7 @@ function maybeTriage(state: Bag, now: number): void {
       const answered = run.sortedLocally + run.cloudAnswered;
       state.okkin = {
         ran: run.local.ran || run.cloud.ran,
-        model: run.cloudAnswered > 0 ? claudeModel(process.env) : run.local.model,
+        model: run.cloudAnswered > 0 ? deepseekModel(process.env) : run.local.model,
         error: triageNow(state).state === "down" ? triageNow(state).message : null,
         classified: answered,
         unclassified: run.waiting,
@@ -1210,7 +1210,7 @@ function triageNow(state: Bag): TriageView {
     synthetic: state.synthetic,
     budgetSpent: budget.paused,
     budgetUsd: budget.budgetUsd,
-    claudeOff: claudeOff(process.env),
+    cloudOff: cloudOff(process.env),
   });
 }
 
@@ -1255,7 +1255,6 @@ export function warmDesk(reason: "boot" | "request" = "request"): void {
   if (!state.logged) {
     state.logged = true;
     console.error(`datum poller ${reason} ${state.synthetic ? "seed" : "live"} unref`);
-    for (const line of oldNamesInUse(process.env)) console.error(`datum setting ${line}; the old name stops working in the next release`);
   }
   kick(Date.now());
 }

@@ -33,11 +33,10 @@ describe("t2548/geo-t2560 pass interval", () => {
     expect(okkinPassBudgetMs({})).toBe(60_000);
     expect(triagePassMaxRows({})).toBe(300);
     expect(triagePassBudgetMs({ DATUM_TRIAGE_PASS_BUDGET_MS: "1" })).toBe(90_000);
-    expect(triagePrimaryLane({ ANTHROPIC_API_KEY: "test-key" })).toBe("claude");
-    expect(triagePrimaryLane({ ANTHROPIC_API_KEY: "test-key", TRIAGE_PRIMARY_LANE: "okkin" })).toBe("okkin");
-    // No key, or switched off: the local model is what is left.
-    expect(triagePrimaryLane({})).toBe("okkin");
-    expect(triagePrimaryLane({ ANTHROPIC_API_KEY: "test-key", TRIAGE_CLOUD_LANE: "off" })).toBe("okkin");
+    expect(triagePrimaryLane({})).toBe("deepseek");
+    expect(triagePrimaryLane({ TRIAGE_PRIMARY_LANE: "okkin" })).toBe("okkin");
+    // Switched off: the local model is what is left.
+    expect(triagePrimaryLane({ ENSEMBLE_TRIAGE: "off" })).toBe("okkin");
     expect(okkinFallbackOn({})).toBe(true);
     expect(okkinFallbackOn({ TRIAGE_OKKIN_FALLBACK: "off" })).toBe(false);
   });

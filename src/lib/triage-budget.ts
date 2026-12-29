@@ -1,5 +1,5 @@
 /**
- * The hard daily budget for Claude.
+ * The hard daily budget for DeepSeek.
  *
  * One append-only JSON-lines file of {ev:"reserve",id,day,usd} and
  * {ev:"settle",id,day,usd} records. The day is the Mountain Time calendar day

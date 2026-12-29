@@ -1,6 +1,6 @@
 /**
- * One triage pass, end to end: Claude first, the local model only when Claude is
- * down, out of budget or not chosen. A fake Ollama and a fake Claude answer, and
+ * One triage pass, end to end: DeepSeek first, the local model only when DeepSeek is
+ * down, out of budget or not chosen. A fake Ollama and a fake DeepSeek answer, and
  * every call is logged, so "asked once?", "full batches?", "did it stop?" are counts.
  */
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
@@ -13,7 +13,7 @@ import { LANE_RETRY_FIRST_MS, LaneHealth } from "@/lib/lane-health";
 import { runTriageLane, triageMode } from "@/lib/triage-lane-run";
 import { TriageLedger } from "@/lib/triage-ledger";
 
-const ENV = { DATUM_DIR: "/nonexistent-datum", OKKIN_BATCH_SIZE: "4", OKKIN_COOLDOWN_MS: "5", ANTHROPIC_API_KEY: "test-key", CLAUDE_BATCH_SIZE: "25", OLLAMA_HOST: "127.0.0.1:11434" };
+const ENV = { DATUM_DIR: "/nonexistent-datum", OKKIN_BATCH_SIZE: "4", OKKIN_COOLDOWN_MS: "5", CREW_BRIDGE_TOKEN: "test-token", DEEPSEEK_BATCH_SIZE: "25", OLLAMA_HOST: "127.0.0.1:11434" };
 const OK_MEM = { totalKb: 1_000_000, availableKb: 400_000 };
 
 interface Fake {
@@ -58,22 +58,23 @@ function net(plan: (id: string) => string, opts: { down?: boolean; dsDown?: bool
       for (const id of ids) lanes[id] = plan(id);
       return Response.json({ response: JSON.stringify({ lanes }) });
     }
-    if (url === "https://api.anthropic.com/v1/messages") {
+    if (url === "http://127.0.0.1:4320/v1/chat/completions") {
       const body = JSON.parse(String(init?.body ?? "{}")) as { messages: { content: string }[] };
-      const lines = (body.messages[0]?.content ?? "").split("\n").filter((line) => /^\d+ \| /.test(line));
+      const lines = (body.messages[1]?.content ?? "").split("\n").filter((line) => /^\d+ \| /.test(line));
       const ids = lines.map((line) => `r${/story (\d+)/.exec(line)![1]}`);
       ds.push(ids);
       if (opts.dsThrow) throw Object.assign(new Error("no answer"), { name: opts.dsThrow });
       if (opts.dsDown || opts.dsStatus) {
-        const message = opts.dsStatus === 400 ? "Your credit balance is too low to access the Anthropic API." : "no";
-        return Response.json({ type: "error", error: { type: "invalid_request_error", message } }, { status: opts.dsStatus ?? 429 });
+        // How Jev reports it: the provider's status is a code in `why`, the job itself is a 502.
+        const code = { 401: "HTTP_AUTH", 402: "HTTP_NO_CREDIT", 429: "HTTP_429" }[opts.dsStatus ?? 429] ?? "HTTP_5XX";
+        return Response.json({ error: { type: "failed", message: "jev: job 1 failed", job: "1", why: [`DEEPSEEK_${code}`, "ALL_LANES_FAILED_X"] } }, { status: 502 });
       }
-      const stop_reason = opts.stop?.(ids) ?? "end_turn";
+      const finish_reason = opts.stop?.(ids) ?? "stop";
       const answers = ids.map((id, index) => ({ n: index + 1, label: "important", why: `ds ${id}` })).filter((row) => row.why !== `ds ${opts.dsSkip}`);
       return Response.json({
-        id: "msg_1", type: "message", role: "assistant", model: "claude-haiku-5-5", stop_reason, stop_sequence: null,
-        content: stop_reason === "end_turn" ? [{ type: "text", text: JSON.stringify({ rows: answers }) }] : [],
-        usage: { input_tokens: 1_000, output_tokens: 100, cache_creation_input_tokens: 0, cache_read_input_tokens: 0 },
+        id: "chat-1", object: "chat.completion", model: "deepseek-ai/DeepSeek-V4.1-Flash-1017",
+        choices: [{ index: 0, finish_reason, message: { role: "assistant", content: finish_reason === "stop" ? JSON.stringify({ rows: answers }) : "" } }],
+        usage: { prompt_tokens: 1_000, completion_tokens: 100, total_tokens: 1_100 },
       });
     }
     return new Response("not found", { status: 404 });
@@ -91,7 +92,7 @@ const sleepOf = (sleeps: number[]) => async (ms: number) => {
 };
 
 describe("a triage pass", () => {
-  it("Claude first: every row goes in big batches, Okkin and the GPU stay idle", async () => {
+  it("DeepSeek first: every row goes in big batches, Okkin and the GPU stay idle", async () => {
     const book = new TriageLedger(null);
     const f = net(() => "other");
     const run = await runTriageLane(rows(30), { env: ENV, ledger: book, mem: OK_MEM, doFetch: f.doFetch, budget: new BudgetGuard(null, 0.1), sleep: sleepOf(f.sleeps) });
@@ -128,7 +129,7 @@ describe("a triage pass", () => {
   it("cloud down: ONE failed call stops the cloud, Okkin covers a bounded slice then unloads (keep_alive 0)", async () => {
     const book = new TriageLedger(null);
     const f = net(() => "other", { dsDown: true });
-    const run = await runTriageLane(rows(60), { env: { ...ENV, CLAUDE_BATCH_SIZE: "10" }, ledger: book, mem: OK_MEM, doFetch: f.doFetch, budget: new BudgetGuard(null, 0.1), sleep: sleepOf(f.sleeps) });
+    const run = await runTriageLane(rows(60), { env: { ...ENV, DEEPSEEK_BATCH_SIZE: "10" }, ledger: book, mem: OK_MEM, doFetch: f.doFetch, budget: new BudgetGuard(null, 0.1), sleep: sleepOf(f.sleeps) });
     expect(f.ds).toHaveLength(1);
     expect(run.mode).toBe("cloud+local");
     expect(run.sortedLocally).toBe(60);
@@ -164,11 +165,11 @@ describe("a triage pass", () => {
   it("emergency switch file data/OKKIN_TAKEOVER flips the mode live, delete it to go back", () => {
     const dir = mkdtempSync(join(tmpdir(), "datum-switch-"));
     mkdirSync(join(dir, "data"));
-    expect(triageMode({ DATUM_DIR: dir, ANTHROPIC_API_KEY: "test-key" })).toBe("cloud");
+    expect(triageMode({ DATUM_DIR: dir })).toBe("cloud");
     writeFileSync(join(dir, "data", "OKKIN_TAKEOVER"), "");
-    expect(triageMode({ DATUM_DIR: dir, ANTHROPIC_API_KEY: "test-key" })).toBe("local");
+    expect(triageMode({ DATUM_DIR: dir })).toBe("local");
     rmSync(join(dir, "data", "OKKIN_TAKEOVER"));
-    expect(triageMode({ DATUM_DIR: dir, ANTHROPIC_API_KEY: "test-key" })).toBe("cloud");
+    expect(triageMode({ DATUM_DIR: dir })).toBe("cloud");
     rmSync(dir, { recursive: true, force: true });
   });
 
@@ -194,7 +195,7 @@ describe("a triage pass", () => {
     expect(book.counts().done).toBe(0);
   });
 
-  it("budget spent (out of balance): fallback off -> Claude pauses today, rows wait, next MT day they go", async () => {
+  it("budget spent (out of balance): fallback off -> DeepSeek pauses today, rows wait, next MT day they go", async () => {
     const book = new TriageLedger(null);
     const budget = new BudgetGuard(null, 0.1);
     const morning = Date.UTC(2026, 10, 21, 16, 0);
@@ -230,11 +231,11 @@ describe("a lane that is down is loud and harmless", () => {
 
   it.each([
     ["wrong key", { dsStatus: 401 }, "auth"],
-    ["out of credit", { dsStatus: 400 }, "billing"],
+    ["out of credit", { dsStatus: 402 }, "billing"],
     ["rate limit", { dsStatus: 429 }, "rate"],
     ["overloaded", { dsStatus: 529 }, "overloaded"],
     ["timeout", { dsThrow: "TimeoutError" }, "timeout"],
-    ["no connection", { dsThrow: "TypeError" }, "unreachable"],
+    ["Jev stops halfway", { dsThrow: "TypeError" }, "jev-failed"],
   ])("%s: an outage of a whole day uses up no row's tries, and the backlog drains afterwards", async (_name, broken, kind) => {
     const book = new TriageLedger(null);
     const health = new LaneHealth();
@@ -298,6 +299,18 @@ describe("a lane that is down is loud and harmless", () => {
     expect(f.okkin).toHaveLength(0);
   });
 
+  it("labels Jev's local model gave stand under its name, and DeepSeek is reported down", async () => {
+    const health = new LaneHealth();
+    const doFetch = (async (input: RequestInfo | URL) =>
+      String(input).endsWith("/health")
+        ? Response.json({ lanes: [{ id: "deepseek", reason: "DEEPSEEK_NO_CREDIT" }] })
+        : Response.json({ model: "okkin:latest", choices: [{ finish_reason: "stop", message: { content: JSON.stringify({ rows: [{ n: 1, label: "other", why: "x" }] }) } }] })) as typeof fetch;
+    const run = await runTriageLane(rows(2), { env, ledger: new TriageLedger(null), health, mem: OK_MEM, doFetch, budget: new BudgetGuard(null, 0.1), now: T });
+    expect(run).toMatchObject({ cloudAnswered: 0, sortedLocally: 1, waiting: 1, cloud: { failure: { kind: "billing" }, spentTodayUsd: 0 } });
+    expect(run.answers.get("r1")?.classifiedBy).toBe("local");
+    expect(health.get("cloud").lastOkAt).toBeNull();
+  });
+
   it("counts a try only for the row a good reply left out", async () => {
     const book = new TriageLedger(null);
     const f = net(() => "other", { dsSkip: "r2" });
@@ -315,26 +328,26 @@ describe("a batch without a usable answer", () => {
     return runTriageLane(rows(count), { env: { ...ENV, TRIAGE_OKKIN_FALLBACK: "off" }, ledger: book, health, mem: OK_MEM, doFetch: f.doFetch, budget }).then((run) => ({ run, f, budget }));
   };
 
-  it("finds the one headline Claude refuses, answers the rest, and never asks about it again", async () => {
+  it("finds the one headline DeepSeek refuses, answers the rest, and never asks about it again", async () => {
     const book = new TriageLedger(null);
-    const { run, f } = await pass(25, (ids) => (ids.includes("r7") ? "refusal" : "end_turn"), book);
+    const { run, f } = await pass(25, (ids) => (ids.includes("r7") ? "content_filter" : "stop"), book);
     expect(run.cloudAnswered).toBe(24);
     expect(run.cloud.failure).toBeNull();
     expect(book.get("r7")?.state).toBe("exhausted");
     expect(f.ds.length).toBeLessThanOrEqual(11);
-    const { f: next } = await pass(25, () => "end_turn", book);
+    const { f: next } = await pass(25, () => "stop", book);
     expect(next.ds).toHaveLength(0);
   });
 
   it("halves a batch whose reply was cut off", async () => {
-    const { run, f } = await pass(20, (ids) => (ids.length > 10 ? "max_tokens" : "end_turn"), new TriageLedger(null));
+    const { run, f } = await pass(20, (ids) => (ids.length > 10 ? "length" : "stop"), new TriageLedger(null));
     expect(f.ds.map((batch) => batch.length)).toEqual([20, 10, 10]);
     expect(run.cloudAnswered).toBe(20);
   });
 
   it("stops paying when no reply is usable, says so, and blames no row", async () => {
     const book = new TriageLedger(null);
-    const { run, f } = await pass(100, () => "schema_enforcement_failed", book);
+    const { run, f } = await pass(100, () => "odd", book);
     expect(run.cloud.failure?.kind).toBe("bad-reply");
     expect(f.ds.length).toBeLessThan(25);
     expect(run.waiting).toBeGreaterThan(90);
@@ -357,8 +370,24 @@ describe("full batches and real cost", () => {
     const f = net(() => "other");
     const budget = new BudgetGuard(null, 0.1);
     await runTriageLane(rows(25), { env: ENV, ledger: new TriageLedger(null), mem: OK_MEM, doFetch: f.doFetch, budget });
-    // 1,000 tokens in at $0.10 and 100 out at $0.50 per million.
-    expect(budget.snapshot().spentUsd).toBe(0.00015);
+    // 1,000 tokens in at $0.098 and 100 out at $0.294 per million.
+    expect(budget.snapshot().spentUsd).toBe(0.000127);
+  });
+
+  it("DEEPSEEK_LANE_CONCURRENCY sends that many calls at once, and each row still once", async () => {
+    const f = net(() => "other");
+    let open = 0;
+    let most = 0;
+    const doFetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      most = Math.max(most, ++open);
+      await new Promise((done) => setTimeout(done, 1));
+      open -= 1;
+      return f.doFetch(input, init);
+    }) as typeof fetch;
+    const run = await runTriageLane(rows(100), { env: { ...ENV, DEEPSEEK_LANE_CONCURRENCY: "3" }, ledger: new TriageLedger(null), mem: OK_MEM, doFetch, budget: new BudgetGuard(null, 0.1) });
+    expect(most).toBe(3);
+    expect(run.cloudAnswered).toBe(100);
+    expect(new Set(f.ds.flat()).size).toBe(f.ds.flat().length);
   });
 
   it("never passes the daily cap, however many rows wait", async () => {

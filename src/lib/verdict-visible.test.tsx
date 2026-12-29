@@ -29,7 +29,7 @@ function raw(title: string, url: string, seenAt = NOW - 60_000): RawItem {
   };
 }
 const idOf = (item: RawItem) => eventId(canonicalUrl(item.url) || item.url);
-const say = (lane: OkkinLane, by: "claude" | "local" = "claude", why = "Talks between governments"): Triage => laneAsTriage({ lane, summary: why }, by);
+const say = (lane: OkkinLane, by: "deepseek" | "local" = "deepseek", why = "Talks between governments"): Triage => laneAsTriage({ lane, summary: why }, by);
 const TALKS = raw("Turkey and NATO hold Black Sea military talks", "https://example.org/talks");
 const OLD = raw("Germany and France sign a defence treaty", "https://example.org/treaty", NOW - 3 * 24 * 60 * 60_000);
 
@@ -62,13 +62,13 @@ describe("a label is part of the page", () => {
     const rules = await step();
     expect(verdictLabel(rules.row)).toBeNull();
     const major = await step(say("escalate"));
-    expect(verdictLabel(major.row)).toBe("Claude: Major");
+    expect(verdictLabel(major.row)).toBe("DeepSeek: Major");
     const routine = await step(say("other"));
-    expect(verdictLabel(routine.row)).toBe("Claude: Routine");
+    expect(verdictLabel(routine.row)).toBe("DeepSeek: Routine");
     const local = await step(say("other", "local"));
     expect(verdictLabel(local.row)).toBe("Local model: Routine");
     const deep = await step(say("other", "local"), say("important"));
-    expect(verdictLabel(deep.deep)).toBe("Claude: Important");
+    expect(verdictLabel(deep.deep)).toBe("DeepSeek: Important");
     for (const { revision } of [rules, major, routine, local, deep]) seen.add(revision);
     expect(seen.size).toBe(5);
     expect((await step(say("other", "local"), say("important"))).revision).toBe(deep.revision);
@@ -90,14 +90,14 @@ describe("a label is part of the page", () => {
     const after = { event: await entry(say("escalate")), fresh: false, onOpen };
     expect(sameCard(before, after)).toBe(false);
     const view = render(<EventCard {...before} />);
-    expect(screen.queryByText(/Claude/)).toBeNull();
+    expect(screen.queryByText(/DeepSeek/)).toBeNull();
     view.rerender(<EventCard {...after} />);
-    expect(screen.getByText("Claude: Major")).toBeTruthy();
+    expect(screen.getByText("DeepSeek: Major")).toBeTruthy();
   });
 
   it("the item's page adds the reason, and says so when only the word rules looked", () => {
-    expect(verdictSentence({ classification: "claude", category: "local", summary: "A football result." })).toBe(
-      "Claude: Not world news. Reason given: A football result. A label never hides a headline or makes it must see.",
+    expect(verdictSentence({ classification: "deepseek", category: "local", summary: "A football result." })).toBe(
+      "DeepSeek: Not world news. Reason given: A football result. A label never hides a headline or makes it must see.",
     );
     expect(verdictSentence({ classification: "local", category: "other", summary: "other" })).toBe("Local model: Routine. A label never hides a headline or makes it must see.");
     expect(verdictSentence({ classification: "rules", category: "conflict", summary: "x" })).toMatch(/^Sorted by word rules/);

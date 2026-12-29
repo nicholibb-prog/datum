@@ -9,11 +9,11 @@ const LABEL: Record<string, string> = {
   duplicate: "Repeat story",
   local: "Not world news",
 };
-const WHO: Record<string, string> = { claude: "Claude", local: "Local model" };
+const WHO: Record<string, string> = { deepseek: "DeepSeek", local: "Local model" };
 
 type Labelled = Pick<GeoEvent, "classification" | "category" | "summary">;
 
-/** "Claude: Major", or null when no model has sorted the row. */
+/** "DeepSeek: Major", or null when no model has sorted the row. */
 export function verdictLabel(event: Labelled): string | null {
   const who = WHO[event.classification ?? ""];
   const label = LABEL[event.category ?? ""];

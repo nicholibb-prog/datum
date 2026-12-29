@@ -96,7 +96,7 @@ export function seedRawItems(now: number): RawItem[] {
 
 /** Model labels for the fixture, as [story, label, who, why]: both lanes, and rows left to the word rules. */
 export const SEED_VERDICTS = [
-  ["seed-kharkiv", "escalate", "claude", "Air attack with many dead"],
-  ["seed-turkey", "important", "claude", "Military talks between governments"],
+  ["seed-kharkiv", "escalate", "deepseek", "Air attack with many dead"],
+  ["seed-turkey", "important", "deepseek", "Military talks between governments"],
   ["seed-kushner", "other", "local", "routine diplomacy"],
 ] as const;
