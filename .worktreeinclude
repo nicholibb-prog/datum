@@ -1,0 +1,2 @@
+# Your own settings, copied into each new Orca workspace. Git still ignores the file.
+.env.local
