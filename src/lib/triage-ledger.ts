@@ -18,7 +18,6 @@ import { appendFileSync, existsSync, mkdirSync, readFileSync, renameSync, writeF
 import { open, rename } from "node:fs/promises";
 import { dirname } from "node:path";
 
-import { laneAsTriage, laneOf } from "@/lib/triage-lane";
 import type { Triage } from "@/lib/types";
 
 export type TriageState = "done" | "trying" | "exhausted";
@@ -35,18 +34,18 @@ export interface TriageEntry {
   verdict?: Triage;
 }
 
-/** A verdict as it sits in the file: label, who gave it, why. */
-type StoredVerdict = [label: string, by: "claude" | "local", why: string];
+/** A verdict as it sits in the file: label, who gave it, why, and whether it is world news. */
+type StoredVerdict = [label: string, by: "claude" | "local", why: string, geo: Triage["geo"]];
 
 function toStored(verdict: Triage | undefined): StoredVerdict | undefined {
-  return verdict?.classifiedBy ? [verdict.category, verdict.classifiedBy, verdict.summary] : undefined;
+  return verdict?.classifiedBy ? [verdict.category, verdict.classifiedBy, verdict.summary, verdict.geo] : undefined;
 }
 
 function fromStored(raw: unknown): Triage | undefined {
   if (!Array.isArray(raw)) return undefined;
-  const lane = laneOf(raw[0]);
-  if (!lane || (raw[1] !== "claude" && raw[1] !== "local")) return undefined;
-  return laneAsTriage({ lane, summary: String(raw[2] ?? "") }, raw[1]);
+  const [category, by, summary, geo] = raw as unknown[];
+  if (typeof category !== "string" || typeof summary !== "string" || (by !== "claude" && by !== "local") || (geo !== "yes" && geo !== "no" && geo !== "unknown")) return undefined;
+  return { geo, category, countries: [], summary, classified: true, classifiedBy: by };
 }
 
 export const TRIAGE_LEDGER_VERSION = 1;

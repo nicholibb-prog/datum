@@ -15,9 +15,9 @@ const command = process.argv[2] ?? "health";
 
 if (command === "health") {
   const req = healthRequest(process.env);
-  const response = await fetch(req.url, { headers: req.headers, signal: AbortSignal.timeout(4_000) });
-  process.stdout.write(`${response.ok ? "ok" : "down"} ${response.status}\n`);
-  process.exit(response.ok ? 0 : 1);
+  const response = await fetch(req.url, { headers: req.headers, signal: AbortSignal.timeout(4_000) }).catch(() => null);
+  console.log(response?.ok ? "Ollama is running." : `Ollama is not answering at ${new URL(req.url).origin}.`);
+  process.exit(response?.ok ? 0 : 1);
 }
 
 if (command === "start") {
@@ -79,12 +79,12 @@ if (command === "summarize") {
     body: req.body,
     signal: AbortSignal.timeout(120_000),
     redirect: "error",
-  });
-  if (!response.ok) {
-    process.stderr.write(`Ollama on 127.0.0.1 returned ${response.status}\n`);
+  }).catch(() => null);
+  if (!response?.ok) {
+    console.error(response ? `Ollama answered with error ${response.status}. Is the model installed?` : `Ollama is not answering at ${new URL(req.url).origin}.`);
     process.exit(1);
   }
-  const payload = (await response.json()) as { response?: unknown };
+  const payload = await response.json();
   const text = typeof payload.response === "string" ? payload.response : "";
   process.stdout.write(`${text}\n`);
   process.exit(0);
