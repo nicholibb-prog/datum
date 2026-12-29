@@ -43,7 +43,7 @@ describe("what the page says about sorting", () => {
   it("names the reason in plain words, and what happens to headlines meanwhile", () => {
     const view = triageView(input({ health: broken("cloud", { kind: "billing", detail: "HTTP 402" }) }));
     expect(view.state).toBe("down");
-    expect(view.message).toBe("DeepSeek is out of credit. New headlines keep their word-rule labels until then.");
+    expect(view.message).toBe("DeepSeek is out of credit. Headlines keep arriving, and sorting starts again by itself.");
     expect(view.message).not.toMatch(/402|HTTP/);
   });
 

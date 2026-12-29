@@ -129,7 +129,7 @@ describe("dashboard mounts and takes input (R01)", () => {
   it("says in one calm line why headlines are not being sorted, and nothing when they are", () => {
     stubPoll();
     const lane = { id: "cloud", state: "down", message: "The cloud model is out of credit", since: NOW, retryAt: NOW };
-    const triage = { state: "down", message: "The cloud model is out of credit. New headlines keep their word-rule labels until then.", lanes: [lane] };
+    const triage = { state: "down", message: "The cloud model is out of credit. Headlines keep arriving, and sorting starts again by itself.", lanes: [lane] };
     render(h(Dashboard, { initial: { ...snapshot, triage } as unknown as Snapshot }));
     expect(document.querySelector(".status-triage")?.textContent).toBe(triage.message);
     expect(screen.getByText("Russian bombing kills 12 people in Kharkiv")).toBeTruthy();

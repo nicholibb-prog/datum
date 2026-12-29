@@ -76,7 +76,7 @@ export interface TriageViewInput {
 }
 
 /** Added to every trouble line, because the first question is "did I lose anything?" */
-export const RULES_STAY = "New headlines keep their word-rule labels until then.";
+export const RULES_STAY = "Headlines keep arriving, and sorting starts again by itself.";
 
 export function triageView(input: TriageViewInput): TriageView {
   const lanes = [cloudView(input), localView(input)];
