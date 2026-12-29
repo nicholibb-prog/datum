@@ -3,6 +3,7 @@ import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 
+import { JEV_BASE_URL } from "@/lib/deepseek-lane";
 import * as lanes from "@/lib/triage-lane-config";
 import { triageRetryMax } from "@/lib/triage-ledger";
 
@@ -14,8 +15,8 @@ function files(dir: string): string[] {
   });
 }
 
-/** Set by Node, Next or the CI machine, not by a person. */
-const NOT_OURS = new Set(["NODE_ENV", "NODE_OPTIONS", "NEXT_PHASE", "NEXT_RUNTIME", "NEXT_TELEMETRY_DISABLED", "CI"]);
+/** Set by Node, Next, the system or the CI machine, not by a person. */
+const NOT_OURS = new Set(["NODE_ENV", "NODE_OPTIONS", "NEXT_PHASE", "NEXT_RUNTIME", "NEXT_TELEMETRY_DISABLED", "CI", "LD_LIBRARY_PATH"]);
 
 const readByCode = new Set(
   [...files("src"), ...files("scripts"), ...files("e2e"), "next.config.ts", "vitest.config.mts"]
@@ -45,7 +46,7 @@ describe("settings are documented", () => {
   it(".env.example has every everyday setting, at its default, and no secret", () => {
     const everyday = readme.slice(readme.indexOf("## Settings"), readme.indexOf("<details>"));
     const names = [...everyday.matchAll(/^\| `([A-Z][A-Z0-9_]+)`/gm)].map((match) => match[1]!);
-    expect(names).toContain("ANTHROPIC_API_KEY");
+    expect(names).toContain("DEEPSEEK_DAILY_BUDGET_USD");
     for (const name of names) {
       const shown = new RegExp(`^(?:# )?${name}=(.*)$`, "m").exec(example);
       expect(shown, name).not.toBeNull();
@@ -57,11 +58,13 @@ describe("settings are documented", () => {
   it("the defaults in the README are the ones in the code", () => {
     const none = {};
     const inCode: Record<string, unknown> = {
-      CLAUDE_TRIAGE_MODEL: lanes.claudeModel(none),
-      CLAUDE_DAILY_BUDGET_USD: lanes.claudeDailyBudgetUsd(none).toFixed(2),
-      CLAUDE_INPUT_USD_PER_M: lanes.claudePrice(none).inputPerM.toFixed(2),
-      CLAUDE_OUTPUT_USD_PER_M: lanes.claudePrice(none).outputPerM.toFixed(2),
-      CLAUDE_BATCH_SIZE: lanes.claudeBatchSize(none),
+      CREW_BASE_URL: JEV_BASE_URL,
+      CREW_MODEL: lanes.deepseekModel(none),
+      DEEPSEEK_DAILY_BUDGET_USD: lanes.deepseekDailyBudgetUsd(none).toFixed(2),
+      DEEPSEEK_INPUT_USD_PER_M: lanes.deepseekPrice(none).inputPerM,
+      DEEPSEEK_OUTPUT_USD_PER_M: lanes.deepseekPrice(none).outputPerM,
+      DEEPSEEK_BATCH_SIZE: lanes.deepseekLaneBatchSize(none),
+      DEEPSEEK_LANE_CONCURRENCY: lanes.deepseekLaneConcurrency(none),
       DATUM_TRIAGE_INTERVAL_MS: lanes.passIntervalMs(none),
       DATUM_TRIAGE_MAX_ROWS: lanes.triagePassMaxRows(none),
       DATUM_TRIAGE_PASS_BUDGET_MS: lanes.triagePassBudgetMs(none),
@@ -79,8 +82,8 @@ describe("settings are documented", () => {
     for (const [name, value] of Object.entries(inCode)) expect(documented.get(name), name).toBe(`\`${value}\``);
     // The example file as it stands changes nothing.
     const asShipped = Object.fromEntries([...example.matchAll(/^([A-Z][A-Z0-9_]+)=(.*)$/gm)].map((match) => [match[1]!, match[2]!]));
-    expect(lanes.claudeOff(asShipped)).toBe("no-key");
-    expect(lanes.triagePrimaryLane({ ...asShipped, ANTHROPIC_API_KEY: "test-key" })).toBe("claude");
+    expect(lanes.cloudOff(asShipped)).toBe(false);
+    expect(lanes.triagePrimaryLane(asShipped)).toBe("deepseek");
     expect(lanes.okkinFallbackOn(asShipped)).toBe(true);
   });
 

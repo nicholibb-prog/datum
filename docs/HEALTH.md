@@ -92,10 +92,7 @@ Token-free probe:
 
 - The Jev Command Center reads `warm`, `ageMs`, `phase`, `stale` and `feedsFailed`
   (`src/lib/jev-contract.test.ts` holds every field it uses).
-
-For "is it working?" use `/api/status` instead: green, amber or red with one plain
-sentence, decided in `src/lib/desk-status.ts`. `npm run watch` prints a line when
-that answer changes.
+- `scripts/datum-alert.mjs` reads the same route and `/api/triage/status`.
 
 ## By hand
 

@@ -31,7 +31,7 @@ This section is the only thing on the browser-visible refresh path. It is synchr
 
 - Headlines live in server memory. The process reads due feeds whether or not a browser is open. An open page asks `GET /api/events` every 15 seconds and gets an empty "nothing new" answer while nothing it shows has changed.
 - Wires, broadcasters and quake feeds are read about every minute, all others at least every two minutes (`src/lib/freshness.ts`), and the GDELT place index every 15 minutes. One request at a time per host. An unchanged feed answers with an empty 304. On 429 or 403, back off that host.
-- Goal: 95 of 100 headlines appear within 5 minutes of the source publishing them (`P95_GOAL_MS` in `src/lib/lag-math.ts`).
+- Goal: 95 of 100 headlines appear within 20 minutes of the source publishing them (`P95_GOAL_MS` in `src/lib/lag-math.ts`).
 - No address is read twice (`src/lib/feeds-free.test.ts`).
 - A failed feed keeps its last items and is named in the source list. Never invent a headline to fill a gap.
 - Cap after the window filter. The cap is volume, not importance, except that must-see cards are kept ahead of ordinary ones so the seal stays visible.
@@ -41,18 +41,14 @@ This section is the only thing on the browser-visible refresh path. It is synchr
 
 Every headline gets a label from word rules at once. A model may add its own label later, in the background.
 
-- Claude does the sorting when `ANTHROPIC_API_KEY` is set (`src/lib/claude-lane.ts`). Without a key it is off and the page says so calmly. A local model through Ollama is the stand-in, or does all of it when chosen.
+- DeepSeek does the sorting, asked through the Jev Command Center on this computer (`src/lib/deepseek-lane.ts`), which holds the key. A local model through Ollama is the stand-in, or does all of it when chosen.
 - A model sees the title and the outlet of a headline, nothing else. Titles are fenced and treated as data.
 - Only headlines from the list, Must see headlines, and ones from the last day that the word rules could not place are asked about, each once. Labels are kept in `data/triage-ledger.jsonl`, so a restart neither loses them nor asks again.
 - A call waits for a full batch of 25, or for two hours. With nothing new there is no call.
-- The label is shown on the headline with the name of who gave it, and its reason on the headline's page. It never hides, moves or seals a headline the word rules placed. A model's "yes" can bring back one they could not place.
-- Titles with contact details or a private person's details never go to Claude (`src/lib/privacy-gate.ts`).
+- The label is shown on the headline with the name of the model that really answered, also when Jev hands a call to its local model, and its reason on the headline's page. It never hides, moves or seals a headline the word rules placed. A model's "yes" can bring back one they could not place.
+- Titles with contact details or a private person's details never go to DeepSeek (`src/lib/privacy-gate.ts`).
 - Money: before each call the most it can cost is held against the daily limit, and afterwards the real usage is booked. Over the limit there is no call.
-- One failure stops the model, not the headlines: it rests from 2 up to 30 minutes and is tested with one call. An outage never uses up a headline's tries. The page, `npm run triage -- status` and `/api/status` say what is wrong in plain words.
-
-## Status
-
-`GET /api/status` answers green, amber or red with one sentence (`src/lib/desk-status.ts`). The Jev Command Center reads this and four other routes. `src/lib/jev-contract.test.ts` names every field it uses.
+- One failure stops the model, not the headlines: it rests from 2 up to 30 minutes and is tested with one call. An outage never uses up a headline's tries. The page, `npm run triage -- status` and `/api/triage/status` say what is wrong in plain words.
 
 ## Security
 

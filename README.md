@@ -4,12 +4,12 @@ A news desk that runs on your own computer. Datum reads 118 public news feeds, p
 world news on a list and on a 3D globe, and marks the headlines that matter most as
 **Must see**. It keeps the title, the link and the time, and always links to the source.
 
-You do not need an account, a key or a model to use it. If you add a Claude key, Claude
-also puts a small label on headlines, such as "Claude: Major".
+You do not need an account, a key or a model to use it. If the Jev Command Center is running,
+DeepSeek also puts a small label on headlines, such as "DeepSeek: Major".
 
 - [Install on Windows](#install-on-windows)
 - [Use it every day](#use-it-every-day)
-- [Turn on Claude](#turn-on-claude-optional)
+- [Labels by DeepSeek](#labels-by-deepseek)
 - [Settings](#settings)
 - [When something goes wrong](#when-something-goes-wrong)
 - [Datum and the Jev Command Center](#datum-and-the-jev-command-center)
@@ -61,33 +61,25 @@ What you see:
 Leave the terminal open while you use Datum. To update to a newer version, stop Datum,
 download the ZIP again, copy your `.env.local` file into the new folder, and repeat step 4.
 
-## Turn on Claude (optional)
+## Labels by DeepSeek
 
-Claude sorts headlines the fixed rules cannot place, and labels the ones you see: Major,
+DeepSeek sorts headlines the fixed rules cannot place, and labels the ones you see: Major,
 Important, Routine, Unclear, Repeat story or Not world news. A label never hides a headline
 and never makes it Must see.
 
-1. Make a key at <https://platform.claude.com> under **API keys**. This is billed separately
-   from a Claude subscription, and needs a little credit under **Billing**.
-2. In the terminal, in the Datum folder, type these two lines:
+Datum asks DeepSeek through the **Jev Command Center**, on this computer. You need two things:
 
-   ```
-   copy .env.example .env.local
-   notepad .env.local
-   ```
+1. The Command Center holds a DeepInfra key with credit. The key stays there; Datum never sees it.
+2. The Command Center is running, started with its own `scripts\start.ps1`. That script makes the
+   access token Datum uses to talk to it, and Datum finds the token by itself.
 
-3. In Notepad, find `ANTHROPIC_API_KEY=` and paste the key straight after the `=`. Save and
-   close.
-4. Stop Datum and start it again with `npm start`.
-
-**Never put the key anywhere else.** `.env.local` stays on your computer and is never uploaded
-to GitHub.
+There is nothing to set in Datum. When something is missing, the page says what, and
+headlines keep arriving with their rule labels. Sorting starts again by itself.
 
 ### What it costs
 
-Datum uses Claude Haiku 5.5, which costs $0.10 per million tokens read and $0.50 per million
-written. A call sorts 25 headlines for about a twentieth of a cent, so 1,000 headlines cost
-about 2 cents.
+DeepSeek V4.1 Flash costs $0.098 per million tokens read and $0.294 per million written, so
+1,000 headlines cost 1 to 2 cents, from the credit on your DeepInfra account.
 
 There is a hard limit of **$0.10 a day**. Datum works out the most each call could cost before
 making it, and makes no call that would go over. When the limit is reached, headlines keep
@@ -103,15 +95,14 @@ Open a second terminal in the Datum folder:
 | `npm run triage -- status` | Says if sorting works, why not, and what today has cost |
 | `npm run triage -- pause` | Stops all sorting by a model. Headlines still arrive |
 | `npm run triage -- resume` | Starts it again |
-| `npm run triage -- local` | Lets the free local model do the work instead of Claude |
-| `npm run triage -- cloud` | Gives the work back to Claude |
-| `npm run watch` | Checks every minute and prints a line when something breaks or recovers |
+| `npm run triage -- local` | Lets the free local model do the work instead of DeepSeek |
+| `npm run triage -- cloud` | Gives the work back to DeepSeek |
 
 ### The free local model (also optional)
 
 If you install [Ollama](https://ollama.com) and download a small model (for example
-`ollama pull qwen3:4b`), Datum uses it when Claude is off, out of credit or over the daily
-limit. It runs on your own graphics card and rests between rounds. The **Summarize on this
+`ollama pull qwen3:4b`), Datum uses it when DeepSeek is out of credit, out of reach or over the
+daily limit. It runs on your own graphics card and rests between rounds. The **Summarize on this
 machine** button on a headline's page always uses Ollama. For that button, put the name of your
 model after `OLLAMA_MODEL=` in `.env.local`.
 
@@ -122,11 +113,10 @@ like `PORT=43200`. Restart Datum after a change.
 
 | Setting | Default | What it does |
 | --- | --- | --- |
-| `ANTHROPIC_API_KEY` | none | Your Claude key. Without one Claude is off |
-| `CLAUDE_DAILY_BUDGET_USD` | `0.10` | The most Claude may cost per day, 0 to 5. A day starts at midnight US Mountain Time |
-| `TRIAGE_CLOUD_LANE` | `on` | `off` turns Claude off without removing the key |
-| `TRIAGE_PRIMARY_LANE` | `claude` | `okkin` gives the sorting to the local model |
-| `TRIAGE_OKKIN_FALLBACK` | `on` | `off` stops the local model from stepping in for Claude |
+| `DEEPSEEK_DAILY_BUDGET_USD` | `0.10` | The most DeepSeek may cost per day, 0 to 5. A day starts at midnight US Mountain Time |
+| `ENSEMBLE_TRIAGE` | `on` | `off` means DeepSeek is never asked |
+| `TRIAGE_PRIMARY_LANE` | `deepseek` | `okkin` gives the sorting to the local model |
+| `TRIAGE_OKKIN_FALLBACK` | `on` | `off` stops the local model from stepping in for DeepSeek |
 | `DATUM_TRIAGE_INTERVAL_MS` | `7200000` | The longest a headline waits to be sorted, in milliseconds (2 hours, at most 3). A full batch goes sooner, at most every 5 minutes |
 | `OLLAMA_MODEL` | `okkin-gpu:latest` | The local model for the Summarize button |
 | `OLLAMA_HOST` | `127.0.0.1:11434` | Where Ollama runs. Only this computer is accepted |
@@ -139,12 +129,15 @@ like `PORT=43200`. Restart Datum after a change.
 
 | Setting | Default | What it does |
 | --- | --- | --- |
-| `CLAUDE_TRIAGE_MODEL` | `claude-haiku-5-5` | The Claude model. Change both prices with it |
-| `CLAUDE_INPUT_USD_PER_M` | `0.10` | Price per million tokens read, for the daily limit |
-| `CLAUDE_OUTPUT_USD_PER_M` | `0.50` | Price per million tokens written |
-| `CLAUDE_BATCH_SIZE` | `25` | Headlines per call, 1 to 50 |
+| `CREW_BASE_URL` | `http://127.0.0.1:4320/v1` | Where the Jev Command Center answers. Only this computer is accepted |
+| `CREW_BRIDGE_TOKEN` | found by itself | Jev's access token. Needed only where there is no Windows Credential Manager |
+| `CREW_MODEL` | `deepseek-ai/DeepSeek-V4.1-Flash-1017` | The model asked for. Jev's own setting wins |
+| `DEEPSEEK_INPUT_USD_PER_M` | `0.098` | Price per million tokens read, for the daily limit |
+| `DEEPSEEK_OUTPUT_USD_PER_M` | `0.294` | Price per million tokens written |
+| `DEEPSEEK_BATCH_SIZE` | `25` | Headlines per call, 1 to 50 |
+| `DEEPSEEK_LANE_CONCURRENCY` | `1` | Calls at the same time, 1 to 4 |
 | `DATUM_TRIAGE_MAX_ROWS` | `300` | Most headlines one round offers a model |
-| `DATUM_TRIAGE_PASS_BUDGET_MS` | `90000` | No new Claude call starts this long into a round |
+| `DATUM_TRIAGE_PASS_BUDGET_MS` | `90000` | No new DeepSeek call starts this long into a round |
 | `DATUM_TRIAGE_OKKIN_BUDGET_MS` | `60000` | Longest burst on the graphics card per round |
 | `TRIAGE_PASS_INTERVAL_MS` | none | Older name of `DATUM_TRIAGE_INTERVAL_MS` |
 | `TRIAGE_RETRY_MAX` | `3` | Tries for a headline whose own answer was unusable |
@@ -169,7 +162,6 @@ like `PORT=43200`. Restart Datum after a change.
 | `DATUM_DIST_DIR` | `.next` | Where the build goes |
 | `DATUM_METRICS`, `DATUM_TIMING`, `DATUM_TRACE` | none | `1` prints extra lines for finding slow spots |
 | `DATUM_BASE`, `DATUM_CHROMIUM`, `DATUM_E2E_ARTIFACTS`, `DATUM_E2E_PORT`, `SR_FLOW` | none | Used by the browser checks, see [docs/E2E.md](docs/E2E.md) |
-| `DEEPSEEK_DAILY_BUDGET_USD`, `DEEPSEEK_BATCH_SIZE`, `CREW_MODEL`, `ENSEMBLE_TRIAGE` | none | Old names. They still count in this version and go away in the next |
 
 </details>
 
@@ -184,18 +176,17 @@ like `PORT=43200`. Restart Datum after a change.
 | `Could not find a production build` | Type `npm run build`, then `npm start` |
 | `EADDRINUSE` or "address already in use" | Datum is already running in another window. Close that one, or set another `PORT` |
 | The browser says it can't connect | Datum is not running. Type `npm start` and leave the terminal open |
-| "No API key is set" | That is fine. Claude is off until you add a key |
-| "Claude is out of credit" | Add credit at <https://platform.claude.com> under Billing. Headlines keep arriving, and sorting starts again by itself within half an hour |
-| "Claude refused the API key" | The key is wrong or was deleted. Make a new one and put it in `.env.local` |
+| "Jev isn't running" | Start the Command Center with its `scripts\start.ps1`. Without it Datum works, but nothing new is labelled by DeepSeek |
+| "Jev did not accept Datum's access token" | Stop the Command Center and start it with its `scripts\start.ps1` |
+| "DeepSeek is out of credit" | Add credit at <https://deepinfra.com>. Headlines keep arriving, and sorting starts again by itself within half an hour |
+| "Jev has no DeepInfra key" or "DeepSeek refused the API key" | Give the Command Center a working DeepInfra key, then restart it |
 | No globe, only a list of countries | The browser cannot draw 3D here. Turn on "graphics acceleration" in its settings, or use the list |
 | A few sources are named as failing | Normal. Some sites are down every day. Their last headlines stay |
-
-For one plain answer, open <http://127.0.0.1:43123/api/status>. It says green, amber or red, and why.
 
 ## Datum and the Jev Command Center
 
 They are two separate programs. Datum reads the news. The Jev Command Center shows many things,
-and one of them is Datum. Datum works without it.
+and one of them is Datum. Datum also asks DeepSeek through it. The news itself works without it.
 
 - Start both. The Command Center looks for Datum at `http://127.0.0.1:43123`, so there is
   nothing to set. If you change `PORT` here, change the Datum link there too.
@@ -204,16 +195,14 @@ and one of them is Datum. Datum works without it.
 - Datum opens in its own tab. It does not allow itself to be shown inside another page.
 - If the Command Center says **Datum is locked**, you have set `DASH_TOKEN`. The Command Center
   does not know that password, so leave `DASH_TOKEN` empty to use the two together.
-- `/api/status` gives one light and one sentence. Green: working. Amber: something is missing,
-  such as many sources or the model. Red: the headlines on the page are not current.
 
 ## Privacy
 
 - Datum answers only on your own computer unless you change `BIND_HOST` and set `DASH_TOKEN`.
-- Without a Claude key, nothing leaves your computer except the requests for the news feeds.
-- With a key, headline titles and the names of their outlets go to Anthropic. Headlines that hold
+- Without the Jev Command Center, nothing leaves your computer except the requests for the news feeds.
+- With it, headline titles and the names of their outlets go to DeepInfra, which runs DeepSeek. Headlines that hold
   a phone number, an e-mail address, a home address or a private person's details are held back.
-  Your key, your clicks and your searches are never sent.
+  Your clicks and your searches are never sent.
 - There is no tracking, and the usage reports of Next.js are switched off.
 
 ## For developers
@@ -229,6 +218,7 @@ Next.js 16, React 19, TypeScript, `react-globe.gl`. State lives in memory, plus 
 | `npm run test:e2e` | The main browser check against a desk that is already running |
 | `npm run test:budget` | Speed and download size |
 | `npm run scan:bundle` | Fails if a key ended up in the built files |
+| `node scripts/datum-alert.mjs` | One check. Run by a scheduled task every minute, it prints a line when the sources, the desk or the sorting breaks or recovers |
 | `npm run okkin -- health` | Says if Ollama is running. Also `start`, `stop` and `summarize "headline"` |
 
 CI runs all of these on every push, and installs and builds on Windows.

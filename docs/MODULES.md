@@ -36,10 +36,9 @@ e2e/*                browser and contract proof, never imported by src
   page reads it. `src/lib/types.ts` is the only shared shape.
 - **User action:** components call routes (`/api/summarize`, `/api/session`) and
   never the upstream services. The refresh path makes no model call.
-- **Labels:** `src/lib/triage-lane-run.ts` runs one round over `claude-lane.ts` or the
+- **Labels:** `src/lib/triage-lane-run.ts` runs one round over `deepseek-lane.ts` or the
   local model, `triage-ledger.ts` keeps the answers, and `assemble.ts` puts them on the
   rows. `lane-health.ts` decides when a model rests, `lane-message.ts` how that is said.
-- **Status:** `src/lib/desk-status.ts` alone decides green, amber or red.
 
 ## Adding a module
 
