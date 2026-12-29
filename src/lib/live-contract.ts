@@ -61,10 +61,21 @@ export function railProgress(events: GeoEvent[], now: number, windowMs = RAIL_WI
   };
 }
 
+/**
+ * Every headline of the last day the page holds: the listed rows, then the ones
+ * past the list's limit. A desk or a title filter searches these, or it would say
+ * "zero rows" about rows that are there.
+ */
+export function lastDayRows(events: GeoEvent[], depth: GeoEvent[], now: number): GeoEvent[] {
+  const listed = new Set(events.map((event) => event.id));
+  return [...events, ...depth.filter((event) => event.layer === "political" && !listed.has(event.id) && stampOf(event.seenAt) >= now - RAIL_WINDOW_MS)];
+}
+
 /** One line for the rail head. Short enough for a 375 px column. */
-export function railProgressLine(progress: RailProgress): string {
+export function railProgressLine(progress: RailProgress, held = progress.perDay): string {
   const tail = progress.met ? "target met" : `${progress.target - progress.perDay} short of ${progress.target}/day`;
-  return `${progress.perDay} last 24h · ${tail}`;
+  const count = held > progress.perDay ? `${progress.perDay} of ${held}` : `${progress.perDay}`;
+  return `${count} last 24h · ${tail}`;
 }
 
 /** True when the API answered with a shaped snapshot a client can render. */

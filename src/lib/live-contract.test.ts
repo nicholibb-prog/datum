@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { RAIL_TARGET_PER_DAY, looksLikeSnapshot, railProgress, railProgressLine } from "@/lib/live-contract";
+import { RAIL_TARGET_PER_DAY, lastDayRows, looksLikeSnapshot, railProgress, railProgressLine } from "@/lib/live-contract";
 import type { GeoEvent, Snapshot } from "@/lib/types";
 
 const NOW = Date.UTC(2026, 10, 14, 22, 0, 0);
@@ -67,6 +67,20 @@ describe("railProgress", () => {
     // t2397: a row with no readable date is not "inside the last 24h".
     expect(progress.political).toBe(0);
     expect(railProgressLine(progress)).toBe("0 last 24h · 100 short of 100/day");
+  });
+});
+
+describe("rows past the list's limit", () => {
+  const listed = [event({ id: "a" }), event({ id: "b" })];
+  const old = event({ id: "old", seenAt: new Date(NOW - 25 * 3_600_000).toISOString() });
+  const day = lastDayRows(listed, [event({ id: "b" }), event({ id: "c" }), old, event({ id: "quake", layer: "physical" })], NOW);
+
+  it("a desk or a title filter can find them, once each and only from the last day", () => {
+    expect(day.map((row) => row.id)).toEqual(["a", "b", "c"]);
+  });
+
+  it("the list says how many there are", () => {
+    expect(railProgressLine(railProgress(listed, NOW), railProgress(day, NOW).perDay)).toBe("2 of 3 last 24h · 98 short of 100/day");
   });
 });
 

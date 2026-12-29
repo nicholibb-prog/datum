@@ -18,7 +18,7 @@ import { DESKS } from "@/lib/desks";
 import { sourceLine, sourceLists } from "@/lib/feed-health";
 import { formatStamp, viewerZone } from "@/lib/format";
 import { pinStackFor } from "@/lib/globe-points";
-import { looksLikeSnapshot, railProgress, railProgressLine } from "@/lib/live-contract";
+import { lastDayRows, looksLikeSnapshot, railProgress, railProgressLine } from "@/lib/live-contract";
 import { fetchedLine, freshnessLine } from "@/lib/lag-math";
 import { clockLine, countsLine, healthStatus } from "@/lib/mast-status";
 import {
@@ -310,15 +310,18 @@ export function Dashboard({ initial }: { initial: Snapshot }) {
   //
   // No per-outlet cap in the view (geo-t2397u): a busy outlet must not hide a
   // quieter one, and the rail has no per-day ceiling.
+  const lastDay = useMemo(() => lastDayRows(snap.events, snap.depth, snap.generatedAt), [snap.events, snap.depth, snap.generatedAt]);
+  // The open list stops at 100 rows; a desk or a title filter looks through the whole day.
+  const listed = view.desk !== "all" || query.trim() !== "" ? lastDay : snap.events;
   const scoped = useMemo(
     () =>
-      snap.events.filter((event) => {
+      listed.filter((event) => {
         if (event.layer === "physical" && !view.physical) return false;
         if (view.mustOnly && !event.mustSee) return false;
         if (view.desk !== "all" && !event.themes.includes(view.desk)) return false;
         return true;
       }),
-    [snap.events, view.mustOnly, view.desk, view.physical],
+    [listed, view.mustOnly, view.desk, view.physical],
   );
 
   const needle = query.trim().toLowerCase();
@@ -332,6 +335,7 @@ export function Dashboard({ initial }: { initial: Snapshot }) {
   const shownIds = useMemo(() => new Set(political.map((event) => event.id)), [political]);
   const physicalRows = useMemo(() => filtered.filter((event) => event.layer === "physical"), [filtered]);
   const progress = useMemo(() => railProgress(snap.events, snap.generatedAt), [snap.events, snap.generatedAt]);
+  const heldToday = useMemo(() => railProgress(lastDay, snap.generatedAt).perDay, [lastDay, snap.generatedAt]);
 
   // The globe is the expensive consumer of the filter: every keystroke would
   // otherwise re-mark up to 100 points and re-render the sphere's point layer
@@ -606,7 +610,7 @@ export function Dashboard({ initial }: { initial: Snapshot }) {
                 <span className="fetch-line" title="Published to first fetch: the part of the wait that polling can fix."> · {fetchedLine(snap.freshness)}</span>
               </p>
             ) : null}
-            <p className="status-progress">{railProgressLine(progress)}</p>
+            <p className="status-progress">{railProgressLine(progress, heldToday)}</p>
           </details>
         </div>
       </header>
@@ -688,7 +692,7 @@ export function Dashboard({ initial }: { initial: Snapshot }) {
         <aside id="rail" tabIndex={-1} className="rail glass" aria-label="Event rail">
           <div className="rail-head">
             <h1>Window</h1>
-            <p className="rail-progress" data-met={progress.met ? "1" : undefined}>{railProgressLine(progress)}</p>
+            <p className="rail-progress" data-met={progress.met ? "1" : undefined}>{railProgressLine(progress, heldToday)}</p>
             <p>
               {political.length} political{view.physical ? ` · ${physicalRows.length} physical` : ""}
               {view.mustOnly ? " · must see only" : ""}
