@@ -622,6 +622,8 @@ describe("cache: snapshot surface", () => {
     bag.gdeltFetchedAt = null;
     bag.gdeltError = null;
     bag.gdeltNextAt = now + HOUR;
+    // No source answers while the test looks.
+    vi.stubGlobal("fetch", () => new Promise(() => undefined));
     const snap = await readSnapshot(now);
     expect(snap.pending).toContain("GDELT places");
     expect(snap.pending.length).toBeGreaterThan(1);

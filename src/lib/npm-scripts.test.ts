@@ -14,7 +14,7 @@ describe("the desk runs from a plain Windows terminal", () => {
   });
 
   it("dev, build and start go through the launcher that sets their environment", () => {
-    for (const mode of ["dev", "build", "start"]) expect(scripts[mode]).toBe(`node --experimental-strip-types scripts/next-bind.mjs ${mode}`);
+    for (const mode of ["dev", "build", "start"]) expect(scripts[mode]).toBe(`node --experimental-strip-types --disable-warning=MODULE_TYPELESS_PACKAGE_JSON scripts/next-bind.mjs ${mode}`);
   });
 
   it("the memory gate has a reading on Windows, where /proc does not exist", () => {

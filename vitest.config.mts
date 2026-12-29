@@ -17,33 +17,32 @@ export default defineConfig({
     environment: "node",
     // R10: component interaction tests are .tsx; R01 owns the coverage block.
     include: ["src/**/*.test.ts", "src/**/*.test.tsx"],
-    // G5: coverage is measured here so `npm run coverage` (and CI) fail on a
-    // drop. Floors come from PLAN-100 G5; the per-file entries pin the 8
-    // modules that carry the desk's invariants.
+    setupFiles: ["src/test/no-network.ts"],
+    // `npm run coverage` (and CI) fail when coverage drops. The floors sit just
+    // under the measured numbers (December 2026: lines 92.9, branches 87.4,
+    // functions 93.8). The files listed one by one carry the desk's promises.
     coverage: {
       provider: "v8",
       reporter: ["text", "json-summary", "lcov"],
       reportsDirectory: "coverage",
       include: ["src/**"],
-      exclude: ["src/**/*.test.ts", "src/**/*.test.tsx", "src/lib/seed-fixture.ts"],
+      exclude: ["src/**/*.test.ts", "src/**/*.test.tsx", "src/test/**", "src/lib/seed-fixture.ts"],
       thresholds: {
-        // Floors are PLAN-100 G5. Measured 2026-11-26: lines 87.18, branches
-        // 81.96, functions 88.92. Seven of the eight critical modules clear
-        // 80/80. TODO: cache.ts lines is 73.22 (branches 80.71), so its line
-        // floor is pinned at the achieved number — 80 here would make the gate
-        // red on master. Cache tests must raise it to 80 and lift this.
-        lines: 85,
-        statements: 80,
-        functions: 80,
-        branches: 75,
-        "src/lib/assemble.ts": { lines: 80, branches: 80 },
-        "src/lib/cache.ts": { lines: 73, branches: 80 },
-        "src/lib/must-see.ts": { lines: 80, branches: 80 },
-        "src/lib/places.ts": { lines: 80, branches: 80 },
-        "src/lib/sanitize.ts": { lines: 80, branches: 80 },
-        "src/proxy.ts": { lines: 80, branches: 80 },
-        "src/lib/offline.ts": { lines: 80, branches: 80 },
-        "src/lib/rail-status.ts": { lines: 80, branches: 80 },
+        lines: 92,
+        statements: 92,
+        functions: 92,
+        branches: 86,
+        "src/lib/assemble.ts": { lines: 98, branches: 88 },
+        "src/lib/cache.ts": { lines: 93, branches: 84 },
+        "src/lib/claude-lane.ts": { lines: 98, branches: 87 },
+        "src/lib/must-see.ts": { lines: 98, branches: 95 },
+        "src/lib/offline.ts": { lines: 98, branches: 95 },
+        "src/lib/places.ts": { lines: 98, branches: 82 },
+        "src/lib/privacy-gate.ts": { lines: 98, branches: 95 },
+        "src/lib/rail-status.ts": { lines: 98, branches: 95 },
+        "src/lib/sanitize.ts": { lines: 98, branches: 95 },
+        "src/lib/triage-ledger.ts": { lines: 90, branches: 80 },
+        "src/proxy.ts": { lines: 93, branches: 88 },
       },
     },
   },

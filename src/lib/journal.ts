@@ -29,7 +29,8 @@ export function journal(kind: "pass" | "boot" | "seed", fields: Record<string, u
 /** Read back (tests and the metrics script). A torn last line is skipped. */
 export function readJournal(file = journalPath()): Promise<Record<string, unknown>[]> {
   return new Promise((resolve) => {
-    readFile(file, "utf8", (error, text) => {
+    // The path is known only at run time; without the hint the build traces every file here.
+    readFile(/* turbopackIgnore: true */ file, "utf8", (error, text) => {
       if (error) return resolve([]);
       const rows: Record<string, unknown>[] = [];
       for (const line of text.split("\n")) {
