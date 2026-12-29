@@ -1,5 +1,5 @@
 import type { DropLedger } from "@/lib/drop-log";
-import type { SplitWindow } from "@/lib/split-store";
+import type { TriageView } from "@/lib/lane-message";
 
 export type OutletClass =
   | "wire"
@@ -132,8 +132,8 @@ export interface Snapshot {
   } | null;
   /** Okkin one-line summaries keyed by event id (empty when Okkin is down). */
   summaries: Record<string, string>;
-  /** t2411: DeepSeek/Okkin split counts for the last 1 h and 24 h. */
-  okkinSplit?: SplitWindow;
+  /** Whether models are sorting headlines, and if not, why, in plain words. */
+  triage?: TriageView;
 }
 
 export const CLASS_LABEL: Record<OutletClass, string> = {

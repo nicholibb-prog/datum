@@ -126,6 +126,19 @@ describe("dashboard mounts and takes input (R01)", () => {
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
   });
 
+  it("says in one calm line why headlines are not being sorted, and nothing when they are", () => {
+    stubPoll();
+    const lane = { id: "cloud", state: "down", message: "The cloud model is out of credit", since: NOW, retryAt: NOW };
+    const triage = { state: "down", message: "The cloud model is out of credit. New headlines keep their word-rule labels until then.", lanes: [lane] };
+    render(h(Dashboard, { initial: { ...snapshot, triage } as unknown as Snapshot }));
+    expect(document.querySelector(".status-triage")?.textContent).toBe(triage.message);
+    expect(document.querySelector(".status-lanes")?.textContent).toContain("out of credit");
+    expect(screen.getByText("Russian bombing kills 12 people in Kharkiv")).toBeTruthy();
+    cleanup();
+    render(h(Dashboard, { initial: { ...snapshot, triage: { ...triage, state: "ok" } } as unknown as Snapshot }));
+    expect(document.querySelector(".status-triage")?.textContent).toBe("");
+  });
+
   it("filters the rail by title and clears with Escape", async () => {
     stubPoll();
     render(h(Dashboard, { initial: snapshot }));

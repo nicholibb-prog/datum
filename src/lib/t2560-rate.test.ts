@@ -15,21 +15,22 @@ describe("B7/148 items per minute", () => {
     expect(itemsPerMinute(5, 0)).toBe(0);
   });
 
-  it("the pass line says how many Okkin batches answered nothing", () => {
+  it("the pass line names a lane that is down, in words", () => {
     const line = passLine({
-      okkin: { model: "okkin-lite:latest", calls: 34 },
       newRows: 808,
       heldByLedger: 0,
-      sortedLocally: 808,
-      escalated: 358,
-      deepseekAnswered: 358,
-      deepseek: { calls: 15, spentTodayUsd: 0.0417, budgetUsd: 0.1 },
-      waiting: 0,
-      failedBatches: 2,
-      failedRows: 48,
-      tookMs: 594_817,
-    } as unknown as LaneResult);
-    expect(line).toContain("failedBatches=2 failedRows=48");
+      sortedLocally: 24,
+      cloudAnswered: 0,
+      cloud: { ran: true, calls: 1, failure: { kind: "billing", detail: "HTTP 402" }, budgetSpent: false, spentTodayUsd: 0.0417, budgetUsd: 0.1 },
+      local: { ran: true, model: "okkin-lite:latest", calls: 1, failure: null },
+      waiting: 784,
+      deferred: 508,
+      answers: new Map(),
+      mode: "cloud+okkin-fallback",
+      tookMs: 9_000,
+    } satisfies LaneResult);
+    expect(line).toContain('cloud-down="The cloud model is out of credit"');
+    expect(line).not.toContain("local-down");
     expect(line).toContain("spent=0.0417/0.10");
   });
 });

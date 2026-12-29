@@ -1,13 +1,6 @@
 /**
- * T04: structural (source-text) invariants, extracted verbatim from the test
- * files they used to live in so mutation testing can run the behavioural tests
- * against instrumented sources.
- *
- * Stryker rewrites the source under test (adds coverage counters and mutant
- * switches), so any assertion that greps the *text* of a mutated module fails
- * on every mutant regardless of behaviour. Those assertions were moved here,
- * unchanged, and `stryker.conf.json` lists `testFiles` without this file. No
- * assertion was deleted or loosened; `npx vitest run` still runs every one.
+ * Structural checks: they read the text of a source file because the promise is
+ * about the code, not about one result.
  */
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
@@ -18,19 +11,7 @@ describe("cache side tables are bounded in the source (items 212/156)", () => {
   it("the cache applies the bound to every growing table", () => {
     const source = readFileSync(new URL("./cache.ts", import.meta.url), "utf8");
     expect(source).toContain("boundMap(marks)");
-    expect(source.match(/boundRecord\((annotations|summaries|calls)\)/g)?.length).toBe(5);
-  });
-});
-
-describe("the desk wiring is reachable only through the ensemble path (t2560)", () => {
-  it("the desk reaches the cheap pass only with ENSEMBLE_TRIAGE=on", () => {
-    const cache = readFileSync(new URL("./cache.ts", import.meta.url), "utf8");
-    // Production wiring: cheapPass only behind the flag, and a single
-    // `return startOkkinPass(` call site -- inside that Okkin-only branch.
-    expect(cache).toMatch(/if \(ensembleTriageOn\(\)\) return cheapPass\(state, items\);/);
-    const wiring = cache.split("\n").filter((line) => /(^|[^\w.])startOkkinPass\((?!\s*"datum)/.test(line) && !/\bfunction startOkkinPass/.test(line));
-    expect(wiring).toHaveLength(1);
-    expect(wiring[0]).toMatch(/return startOkkinPass\(items, undefined, undefined, false\)/);
+    expect(source.match(/boundRecord\((annotations|summaries)\)/g)?.length).toBe(2);
   });
 });
 

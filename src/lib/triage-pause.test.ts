@@ -5,9 +5,9 @@ import { runTriageLane } from "@/lib/triage-lane-run";
 import { TriageLedger } from "@/lib/triage-ledger";
 
 const OK_MEM = { totalKb: 1_000_000, availableKb: 400_000 };
-const ENV = { OKKIN_BATCH_SIZE: "4", OKKIN_COOLDOWN_MS: "0", DEEPSEEK_BATCH_SIZE: "25", OLLAMA_HOST: "127.0.0.1:11434" };
+const ENV = { DATUM_DIR: "/nonexistent-datum", OKKIN_BATCH_SIZE: "4", OKKIN_COOLDOWN_MS: "0", DEEPSEEK_BATCH_SIZE: "25", OLLAMA_HOST: "127.0.0.1:11434" };
 
-it("reports a spent budget before any row needs DeepSeek", async () => {
+it("reports a spent budget before any row needs the cloud", async () => {
   const doFetch = (async (input: RequestInfo | URL) => {
     const url = String(input);
     if (url.endsWith("/api/tags")) return Response.json({ models: [{ name: "okkin-lite:latest", parameter_size: "9.0B" }] });
@@ -25,8 +25,8 @@ it("reports a spent budget before any row needs DeepSeek", async () => {
     budget,
     now: morning + 60_000,
   });
-  expect(run.deepseek.paused).toBe(true);
-  expect(run.deepseek.reason).toContain("next MT day");
+  expect(run.cloud.budgetSpent).toBe(true);
+  expect(run.cloud.failure).toBeNull();
   expect(run.sortedLocally).toBe(1);
-  expect(run.deepseekAnswered).toBe(0);
+  expect(run.cloudAnswered).toBe(0);
 });

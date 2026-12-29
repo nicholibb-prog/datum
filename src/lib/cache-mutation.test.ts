@@ -18,7 +18,6 @@ import {
   pruneSideTables,
   readPageSnapshot,
   readSnapshot,
-  startOkkinPass,
   testFeedRev,
   testRefreshDue,
   testRefreshFeed,
@@ -33,7 +32,6 @@ import { resetDesk } from "@/lib/desk-store";
 import { FEEDS, GDELT_INDEX } from "@/lib/feeds";
 import { freshStore } from "@/lib/freshness-store";
 import { METRICS_WINDOW_MS } from "@/lib/log-line";
-import { splitBag } from "@/lib/split-calls";
 import type { Triage } from "@/lib/okkin";
 import { TriageLedger } from "@/lib/triage-ledger";
 
@@ -45,9 +43,6 @@ interface TestBag {
   deskOf: unknown[];
   okkinAnnotations: Record<string, unknown>;
   okkinSummaries: Record<string, string>;
-  okkinCalls: Record<string, unknown>;
-  okkinQueue: Record<string, string>;
-  okkinTried: Set<string>;
   pins: { url: string }[];
   gdeltSeen: Set<string>;
   gdeltFile: string | null;
@@ -61,8 +56,6 @@ interface TestBag {
   okkin: unknown;
   okkinFlight: Promise<void> | null;
   okkinAnnotationsAt: number;
-  okkinIdle: boolean;
-  okkinDrain: boolean;
   pollChanges: Map<string, { added: number; removed: number }>;
   ledger: unknown;
 }
@@ -76,10 +69,6 @@ function reset(): void {
   delete (globalThis as { __datum?: unknown }).__datum;
   delete (globalThis as { __datumFresh?: unknown }).__datumFresh;
   resetDesk();
-  const store = splitBag();
-  store.calls = [];
-  store.callsById.clear();
-  store.queue.clear();
 }
 
 function state(): TestBag {
@@ -115,7 +104,6 @@ afterEach(() => {
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
   delete process.env.DATUM_METRICS;
-  delete process.env.ENSEMBLE_TRIAGE;
   delete process.env.TRIAGE_PRIMARY_LANE;
   delete process.env.OKKIN_RAM_LIMIT_PCT;
   delete process.env.OKKIN_COOLDOWN_MS;
@@ -128,9 +116,6 @@ describe("cache: side-table pruning", () => {
     bag.deskOf = [{ id: "ev1", url: "https://e.org/ev1", sources: [{ url: "https://e.org/src1" }] }];
     bag.okkinAnnotations = { ev1: {}, "https://e.org/ev1": {}, "https://e.org/src1": {}, gone: {} };
     bag.okkinSummaries = { ev1: "s", gone: "x" };
-    bag.okkinCalls = { ev1: {}, gone: {} };
-    bag.okkinQueue = { ev1: "private", gone: "private" };
-    bag.okkinTried = new Set(["ev1", "gone"]);
     bag.gdeltSeen = new Set(["a", "b", "c", "d", "e"]);
     freshStore().aliases = new Map([
       ["https://e.org/ev1", "https://raw.test/1"],
@@ -139,14 +124,11 @@ describe("cache: side-table pruning", () => {
     ]);
 
     const removed = pruneSideTables();
-    // annotations, summaries, calls and queue each drop "gone" (4), and one
-    // alias is history (1). The gdelt prune is not added to the count.
-    expect(removed).toBe(5);
+    // annotations and summaries each drop "gone" (2), and one alias is history
+    // (1). The gdelt prune is not added to the count.
+    expect(removed).toBe(3);
     expect(bag.okkinAnnotations).toEqual({ ev1: {}, "https://e.org/ev1": {}, "https://e.org/src1": {} });
     expect(bag.okkinSummaries).toEqual({ ev1: "s" });
-    expect(bag.okkinCalls).toEqual({ ev1: {} });
-    expect(bag.okkinQueue).toEqual({ ev1: "private" });
-    expect([...bag.okkinTried]).toEqual(["ev1"]);
     expect([...bag.gdeltSeen]).toEqual(["d", "e"]);
     expect([...freshStore().aliases!.keys()]).toEqual(["https://e.org/ev1", "https://gone.test/canon2"]);
   });
@@ -156,9 +138,6 @@ describe("cache: side-table pruning", () => {
     bag.deskOf = [];
     bag.okkinAnnotations = { gone: 1 };
     bag.okkinSummaries = {};
-    bag.okkinCalls = {};
-    bag.okkinQueue = {};
-    bag.okkinTried = new Set();
     bag.gdeltSeen = new Set(["only"]);
     expect(pruneSideTables()).toBe(1);
     expect([...bag.gdeltSeen]).toEqual(["only"]);
@@ -169,9 +148,6 @@ describe("cache: side-table pruning", () => {
     bag.deskOf = [];
     bag.okkinAnnotations = {};
     bag.okkinSummaries = {};
-    bag.okkinCalls = {};
-    bag.okkinQueue = {};
-    bag.okkinTried = new Set();
     bag.gdeltSeen = new Set();
     expect(pruneSideTables()).toBe(0);
   });
@@ -298,15 +274,14 @@ describe("cache: scheduler predicates", () => {
   });
 
   it("reports work for an untried desk row", () => {
-    expect(hasTriageWork({ deskOf: [{ id: "a" }], okkinTried: new Set(), triage: undefined } as never, now)).toBe(true);
-    expect(hasTriageWork({ deskOf: [{ id: "a" }], okkinTried: new Set(["a"]), triage: undefined } as never, now)).toBe(false);
+    expect(hasTriageWork({ deskOf: [{ id: "a" }], triage: undefined } as never, now)).toBe(true);
     expect(
-      hasTriageWork({ deskOf: [{ id: "a" }], okkinTried: new Set(), triage: { holdOff: () => true } } as never, now),
+      hasTriageWork({ deskOf: [{ id: "a" }], triage: { holdOff: () => true } } as never, now),
     ).toBe(false);
     expect(
-      hasTriageWork({ deskOf: [{ id: "a" }], okkinTried: new Set(), triage: { holdOff: () => false } } as never, now),
+      hasTriageWork({ deskOf: [{ id: "a" }], triage: { holdOff: () => false } } as never, now),
     ).toBe(true);
-    expect(hasTriageWork({ deskOf: [], okkinTried: new Set() } as never, now)).toBe(false);
+    expect(hasTriageWork({ deskOf: [] } as never, now)).toBe(false);
   });
 });
 
@@ -620,7 +595,6 @@ describe("cache: GDELT intake", () => {
 
 describe("cache: cheap pass wiring", () => {
   it("runs the local lane, stores the answers, prunes history and publishes", async () => {
-    process.env.ENSEMBLE_TRIAGE = "on";
     process.env.TRIAGE_PRIMARY_LANE = "okkin";
     process.env.OKKIN_RAM_LIMIT_PCT = "100";
     process.env.OKKIN_COOLDOWN_MS = "0";
@@ -654,10 +628,8 @@ describe("cache: cheap pass wiring", () => {
     expect(bag.okkinAnnotations.gone).toBeUndefined();
     expect(bag.okkinAnnotationsAt).toBeGreaterThanOrEqual(1);
     expect(bag.okkin).toMatchObject({ ran: true, classified: 1, unclassified: 0 });
-    expect(bag.okkinIdle).toBe(true);
-    expect(bag.okkinDrain).toBe(false);
     const lines = error.mock.calls.map((call) => String(call[0]));
-    expect(lines.some((line) => line.startsWith("datum cheap pass"))).toBe(true);
+    expect(lines.some((line) => line.startsWith("datum triage pass"))).toBe(true);
     expect(lines.some((line) => line.includes("side tables pruned 1 entries"))).toBe(true);
   });
 
@@ -694,12 +666,11 @@ describe("cache: snapshot surface", () => {
     };
     expect(ledgerNow()).toBe(bag.ledger);
     bag.deskOf = [{ id: "a" }];
-    bag.okkinTried = new Set();
     bag.triage = { holdOff: () => false, counts: () => ({ done: 1, trying: 0, awaiting: 0, exhausted: 0 }) } as never;
     bag.okkin = null;
     const status = triageStatus(Date.now());
     expect(status.deskRows).toBe(1);
-    expect(status.tried).toBe(0);
+    expect(status.waiting).toBe(1);
     expect(status.hasWork).toBe(true);
     expect(status.inFlight).toBe(false);
     expect(status.ledger).toEqual({ done: 1, trying: 0, awaiting: 0, exhausted: 0 });
@@ -719,80 +690,5 @@ describe("cache: snapshot surface", () => {
     const warm = await readPageSnapshot(0);
     expect(warm.revision).toBe(cold.revision);
     expect(warm.phase).toBe(cold.phase);
-  });
-});
-
-describe("cache: okkin pass slice", () => {
-  const GOOD: Triage = { geo: "yes", category: "conflict", countries: ["UKR"], summary: "s", classified: true };
-
-  function result(over: Record<string, unknown> = {}) {
-    return {
-      ran: true,
-      model: "okkin-lite:latest",
-      error: null,
-      deepseek: 0,
-      okkin: 1,
-      fallback: 0,
-      queued: 0,
-      classified: 1,
-      unclassified: 0,
-      byId: new Map([["q0", GOOD]]),
-      verdicts: [{ id: "q0", triage: GOOD, classifiedBy: "okkin" as const, reason: "private" as const }],
-      tookMs: 3,
-      asked: [],
-      ...over,
-    };
-  }
-
-  it("banks a settled row and clears the tried set for a dormant one", async () => {
-    const bag = state();
-    bag.okkinTried = new Set();
-    bag.triage = {
-      markDoneAll: () => 0,
-      holdOff: () => false,
-      get: (id: string) => (id === "q1" ? { state: "exhausted" } : undefined),
-      counts: () => ({ done: 0, trying: 0, awaiting: 0, exhausted: 1 }),
-      compactAsync: async () => undefined,
-    } as never;
-    vi.spyOn(console, "error").mockImplementation(() => undefined);
-    const flight = startOkkinPass(
-      [
-        { id: "q0", title: "t0", outlet: "Wire" },
-        { id: "q1", title: "t1", outlet: "Wire" },
-      ],
-      async () => result() as never,
-    );
-    expect(flight).not.toBeNull();
-    await flight;
-    expect(bag.okkinTried.has("q0")).toBe(true);
-    expect(bag.okkinTried.has("q1")).toBe(false);
-    expect(bag.okkinQueue.q1).toBe("controversial");
-  });
-
-  it("clears an announced row from the queue and keeps leftovers queued", async () => {
-    const bag = state();
-    bag.okkinTried = new Set();
-    bag.triage = { markDoneAll: () => 0, holdOff: () => false, get: () => undefined, counts: () => null, compactAsync: async () => undefined } as never;
-    vi.spyOn(console, "error").mockImplementation(() => undefined);
-    const flight = startOkkinPass(
-      [
-        { id: "q0", title: "t0", outlet: "Wire" },
-        { id: "q1", title: "t1", outlet: "Wire" },
-      ],
-      async () =>
-        result({
-          byId: new Map(),
-          verdicts: [],
-          asked: ["q0"],
-          okkin: 0,
-          classified: 0,
-          unclassified: 2,
-        }) as never,
-    );
-    await flight;
-    expect(bag.okkinTried.has("q0")).toBe(true);
-    expect(bag.okkinTried.has("q1")).toBe(false);
-    expect(bag.okkinQueue.q1).toBe("controversial");
-    expect(bag.okkinDrain).toBe(true);
   });
 });

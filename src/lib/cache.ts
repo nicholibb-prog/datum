@@ -10,18 +10,18 @@ import { beginHostFetch, finishHostFetch, hostDelayMs, parseRetryAfter, releaseH
 import { feedDelayMs, noteFeedFailure, type FeedBackoff } from "@/lib/feed-backoff";
 import { ruleTriage } from "@/lib/classify";
 import type { Triage } from "@/lib/okkin";
-import { splitClassifyPass, type SplitPassResult } from "@/lib/split";
-import { splitBag, queuedItems } from "@/lib/split-calls";
 import { DISK_CHECK_MS, diskLow, guardDisk } from "@/lib/disk-guard";
-import { splitWindow } from "@/lib/split-store";
+import { LaneHealth, type LaneName } from "@/lib/lane-health";
+import { triageView, type TriageView } from "@/lib/lane-message";
 import { TriageLedger } from "@/lib/triage-ledger";
 import { journal } from "@/lib/journal";
 import { METRICS_WINDOW_MS, logEvent, metricsEnabled, metricsLine, type LogOutcome } from "@/lib/log-line";
 import { redactError, redactText } from "@/lib/redact";
+import type { BudgetGuard } from "@/lib/triage-budget";
 import { nextPassAt, passDue } from "@/lib/triage-schedule";
-import { okkinPassBudgetMs, passIntervalMs, triagePassBudgetMs, triagePassMaxRows } from "@/lib/triage-lane-config";
-import { triageMode } from "@/lib/triage-lane-run";
-import { ensembleTriageOn, itemsPerMinute, passLine, runCheapPass } from "@/lib/triage-pass";
+import { okkinFallbackOn, okkinPassBudgetMs, passIntervalMs, triagePassBudgetMs, triagePassMaxRows } from "@/lib/triage-lane-config";
+import { defaultBudget, runTriageLane, triageMode } from "@/lib/triage-lane-run";
+import { itemsPerMinute, passLine } from "@/lib/triage-pass";
 import { mayFetch, newFetchBudget, recordFetch, type FetchBudget } from "@/lib/fetch-budget";
 import { canonicalUrl } from "@/lib/url";
 import type { Classification } from "@/lib/types";
@@ -94,13 +94,8 @@ interface Bag {
   ledger: DropLedger;
   /** Okkin progress for the current item set; null until a pass runs. */
   okkin: OkkinStatus | null;
-  okkinTried: Set<string>;
   /** t2468: the persistent triage ledger (data/triage-ledger.jsonl). */
   triage?: TriageLedger;
-  /** t2468: the store-answered ids were banked once this boot. */
-  triageSeeded?: boolean;
-  /** geo6: last time the in-memory ledger was written over its file. */
-  triageCompactAt?: number;
   okkinFlight: Promise<void> | null;
   okkinSummaries: Record<string, string>;
   okkinAnnotations: Record<string, Triage>;
@@ -111,39 +106,19 @@ interface Bag {
   logMetrics?: { at: number; polls: number; refreshes: number; errors: number; latencies: number[] };
   /** B9/53: bumped whenever okkinAnnotations is replaced (the per-build memo). */
   okkinAnnotationsAt?: number;
-  /** t2411: who classified each item ("deepseek"/"okkin") and why. */
-  okkinCalls: Record<string, { classifiedBy: "deepseek" | "okkin"; reason: "private" | "controversial" | "ds-fallback" | null }>;
-  /** t2411: ids currently queued for Okkin, with the reason they wait. */
-  okkinQueue: Record<string, "private" | "controversial" | "ds-fallback">;
-  /** geo-p95: last pass left work behind, so the next pass starts now. */
-  okkinDrain?: boolean;
-  /** geo-p95: a pass answered everything it offered. */
-  okkinIdle?: boolean;
-  /** t2548: epoch ms of the last triage pass; a pass is due per passIntervalMs. */
+  /** Which model lanes are resting after a failure, and why. */
+  lanes: LaneHealth;
+  /** Today's cloud spend against the daily cap. */
+  budget?: BudgetGuard;
+  /** Epoch ms of the last triage pass; the next one is due per passIntervalMs. */
   triagePassAt?: number;
+  /** Epoch ms of the last pass that was allowed to use the local model. */
+  localPassAt?: number;
 }
 
-/**
- * Items per Okkin pass. t2397: a floor of 100/day needs headroom for new rows.
- * t2409: this is a *time* budget, not a drop limit -- whatever a pass does not
- * reach stays queued and goes first next pass.
- * geo-p95: 240 items/pass could not keep a ~5k backlog under the 5 min p95
- * goal, so a pass now offers up to 1500 items (DeepSeek answers 8 at a time).
- */
-export const OKKIN_BATCH_LIMIT = 1500;
-/** t2409: how long one background Okkin/split pass may run before yielding. */
-const OKKIN_PASS_BUDGET_MS = 4 * 60_000;
-/**
- * t2548: one triage pass per TRIAGE_PASS_INTERVAL_MS (15 min default, 1..19
- * min), with a 1 min slack so a row fetched just after a pass waits 14 min,
- * not 15. The 5 s kick below is only the clock; it no longer starts a pass.
- */
+/** How often the desk checks whether a feed or a triage pass is due. */
 const OKKIN_TIMER_MS = 5_000;
-/** geo-p95: the queue is drained back-to-back while the last pass found work. */
 export const OKKIN_KICK_MS = OKKIN_TIMER_MS;
-/** t2468: ceiling on one pass's offer; the offer itself is the open queue depth. */
-export const OKKIN_BACKLOG_CAP = 1_500;
-const OKKIN_TRIED_MAX = 20_000;
 /**
  * Item 212/156: a hard ceiling on the per-url side tables (triage annotations,
  * summaries, call records, and the feed-stamp memo). They are keyed by URL and
@@ -199,9 +174,6 @@ export function pruneSideTables(state: Bag = bag()): number {
   }
   let removed = pruneRecord(state.okkinAnnotations, keepIds);
   removed += pruneRecord(state.okkinSummaries, keepIds);
-  removed += pruneRecord(state.okkinCalls, keepIds);
-  removed += pruneRecord(state.okkinQueue, keepIds);
-  for (const id of [...state.okkinTried]) if (!keepIds.has(id)) state.okkinTried.delete(id);
   // B8/10: gdeltSeen remembers which daily export files were ingested; keep
   // yesterday's and today's (a mention can name either), never the archive.
   if (state.gdeltSeen.size > 4) pruneSet(state.gdeltSeen, new Set([...state.gdeltSeen].slice(-2)));
@@ -239,21 +211,11 @@ export function boundRecord<V>(record: Record<string, V>, max = SIDE_TABLE_MAX):
   }
   return record;
 }
-/**
- * t2468: the persistent triage ledger. Answers survive restarts, so the
- * ~10k-18k tiny DeepSeek calls/hour spent re-triaging rows that were already
- * answered stop. Nothing is deleted from the desk: rows past TRIAGE_RETRY_MAX
- * failed tries stay in the data and are shown untriaged.
- */
 export function triageLedgerPath(env: Record<string, string | undefined> = process.env): string {
   const raw = (env.TRIAGE_LEDGER_FILE ?? "").trim();
   if (raw) return raw;
   const dir = (env.DATUM_DIR ?? process.cwd()).trim() || process.cwd();
   return `${dir}/data/triage-ledger.jsonl`;
-}
-
-export function triageLedgerForTests(): TriageLedger {
-  return bag().triage ?? new TriageLedger(null);
 }
 
 export interface OkkinStatus {
@@ -294,12 +256,10 @@ function bag(): Bag {
       deskOf: [],
       ledger: { ingested: 0, shown: 0, duplicates: 0, rejected: 0, reconciled: true, byReason: {}, byReasonRowsUnlisted: 0, records: [] },
       okkin: null,
-      okkinTried: new Set(),
       okkinFlight: null,
       okkinSummaries: {},
       okkinAnnotations: {},
-      okkinCalls: {},
-      okkinQueue: {},
+      lanes: new LaneHealth(),
     };
   }
   const state = globalBag.__datum;
@@ -316,14 +276,11 @@ function bag(): Bag {
   state.logged ??= false;
   state.deskOf ??= [];
   state.ledger ??= { ingested: 0, shown: 0, duplicates: 0, rejected: 0, reconciled: true, byReason: {}, byReasonRowsUnlisted: 0, records: [] };
-  state.okkinTried ??= new Set();
   state.triage ??= new TriageLedger(triageLedgerPath());
-  state.triageSeeded ??= false;
   state.okkinFlight ??= null;
   state.okkinSummaries ??= {};
   state.okkinAnnotations ??= {};
-  state.okkinCalls ??= {};
-  state.okkinQueue ??= {};
+  state.lanes ??= new LaneHealth();
   return state;
 }
 
@@ -1070,7 +1027,7 @@ export async function snapshot(now = Date.now()): Promise<Snapshot> {
     .map((feed) => `${feed.id}:${feed.ok ? 1 : 0}:${feed.error ?? "-"}:${feed.count}`)
     .join("|");
   const revision = createHash("sha256")
-    .update(`${events.map((event) => `${event.id}:${event.mustSee ? 1 : 0}:${event.lat ?? ""}`).join("|")}|feeds|${feedState}`)
+    .update(`${triageNow(state).message}|${events.map((event) => `${event.id}:${event.mustSee ? 1 : 0}:${event.lat ?? ""}`).join("|")}|feeds|${feedState}`)
     .digest("hex")
     .slice(0, 16);
   const fetchedAt = feeds.reduce<number | null>((latest, feed) => {
@@ -1112,7 +1069,7 @@ export async function snapshot(now = Date.now()): Promise<Snapshot> {
     ledger: built.ledger,
     deskOf: annotatedDesk,
     summaries,
-    okkinSplit: splitWindow(splitBag(), Date.now()),
+    triage: triageNow(state),
     okkin: state.okkin
       ? {
           ran: state.okkin.ran,
@@ -1194,190 +1151,6 @@ function loadSeed(now: number): void {
 }
 
 /**
- * t2411: one split pass per change set, now Okkin-only (t2560): every row the
- * ledger does not hold goes to the free local Okkin lane; nothing is sent to
- * DeepSeek. Okkin that is down or paused only leaves items queued (no rule
- * fallback, no drop): the next pass retries them. The production wiring
- * (startSlice) reaches this only with ENSEMBLE_TRIAGE unset.
- */
-export function startOkkinPass(
-  items: { id: string; title: string; outlet: string }[],
-  run?: (batch: typeof items) => Promise<SplitPassResult>,
-  budgetMs: number = OKKIN_PASS_BUDGET_MS,
-  /** t2560: false clears the desk's tried-set instead of banking it done (ENSEMBLE_TRIAGE off). */
-  bankTried = true,
-): Promise<void> | null {
-  const state = bag();
-  if (bankTried) state.triage?.markDoneAll(state.okkinTried.keys(), Date.now());
-  // t2468: on the first pass after boot, bank anything this process's store
-  // already answered before the pass (a warm restart keeps callsById).
-  if (!state.triageSeeded) {
-    state.triageSeeded = true;
-    const answered = [...splitBag().callsById.values()].map((call) => call.id);
-    const banked = state.triage?.markDoneAll(answered, Date.now()) ?? 0;
-    if (banked > 0) console.error(`datum triage ledger seeded ${banked} answered ids from the live store`);
-  }
-  if (state.okkinFlight) return state.okkinFlight;
-  const started = Date.now();
-  const deadline = started + Math.max(0, budgetMs);
-  run ??= (batch) => splitClassifyPass(batch, { now: () => Date.now(), deadlineMs: deadline });
-  // geo-p95: a pass is still a bounded slice, but the slice is now big enough
-  // to matter (1500). Order: queued retries first (oldest first, so the
-  // backlog drains), then fresh rows. Only fresh rows that do not fit are
-  // held for the next pass -- they are in no queue yet and are re-derived from
-  // the desk, so nothing is lost. A queued row is never pushed out of a slice.
-  const tried = state.okkinTried;
-  const known = new Set(items.map((item) => item.id));
-  // geo6: an id the desk no longer holds cannot be offered again; forget it
-  // from the retry queue here, so a dead desk cannot re-fill the drain loop.
-  for (const id of [...splitBag().queue.keys()]) if (!known.has(id)) splitBag().queue.delete(id);
-  // t2468: rows the ledger already answered (or spent their retries on) are
-  // never re-offered; rows backing off from an empty/errored try wait.
-  const triage = state.triage;
-  const passNow = started;
-  const eligible = triage ? items.filter((item) => !triage.holdOff(item.id, passNow)) : items;
-  const openQueue = [...splitBag().queue.keys()].filter((id) => known.has(id) && !triage?.holdOff(id, passNow));
-  const retry = queuedItems().filter((item) => known.has(item.id) && !tried.has(item.id) && !triage?.holdOff(item.id, passNow));
-  const retryIds = new Set(retry.map((item) => item.id));
-  const freshIds = eligible.filter((item) => !retryIds.has(item.id) && !tried.has(item.id));
-  // Everything not yet in the store (answered by an earlier pass) is new work.
-  // t2468: rows the ledger holds are never "new work", so an idle desk does not
-  // build an all-skip pass on every kick.
-  const fresh = freshIds.filter((item) => !splitBag().queue.has(item.id) && !splitBag().callsById.has(item.id));
-  const oldestFirst = [...retry, ...fresh];
-  // t2468: the backlog slice is the open queue specifically (rows with no
-  // answer yet, oldest first), capped so one pass stays bounded. A fixed 1500
-  // used to re-offer rows that came straight back as `fallback`.
-  const wanted = Math.min(OKKIN_BACKLOG_CAP, Math.max(OKKIN_BATCH_LIMIT, openQueue.length));
-  const offered = oldestFirst.slice(0, wanted);
-  // t2468 bug fix: a pass that offers nothing must clear the drain flag,
-  // otherwise `maybeDrain` starts a fresh (empty) pass on every pass.
-  if (offered.length === 0) {
-    state.okkinDrain = false;
-    state.okkinIdle = true;
-    return null;
-  }
-  // Rows that drop out here (t2468) stay in the retry queue (splitClassifyPass
-  // does that) and are retried next pass.
-  const attemptedIds = new Set(offered.map((item) => item.id));
-  for (const id of attemptedIds) tried.add(id);
-  // t2429: the cap used to trim to `slice(-10000)` -- the *newest* half -- which
-  // forgot the rows most likely to be re-offered and kept the stale ones, so a
-  // long-lived desk churned. First forget ids that left the desk (they cannot be
-  // offered anyway); only after that trim, and from the oldest end.
-  if (state.okkinTried.size > OKKIN_TRIED_MAX) {
-    for (const id of state.okkinTried) if (!known.has(id)) state.okkinTried.delete(id);
-  }
-  if (state.okkinTried.size > OKKIN_TRIED_MAX) {
-    const drop = state.okkinTried.size - Math.floor(OKKIN_TRIED_MAX / 2);
-    let n = 0;
-    for (const id of state.okkinTried) {
-      if (n++ >= drop) break;
-      state.okkinTried.delete(id);
-    }
-  }
-  state.okkinFlight = run(offered)
-    .then((result) => {
-      const summaries = { ...state.okkinSummaries };
-      const annotations = { ...state.okkinAnnotations };
-      const calls = { ...state.okkinCalls };
-      const queue: Record<string, "private" | "controversial" | "ds-fallback"> = { ...state.okkinQueue };
-      for (const [id, triage] of result.byId) {
-        annotations[id] = triage;
-        if (triage.classified && triage.summary) summaries[id] = triage.summary;
-        else delete summaries[id];
-      }
-      for (const verdict of result.verdicts) {
-        calls[verdict.id] = { classifiedBy: verdict.classifiedBy, reason: verdict.reason };
-      }
-      // t2409: only what a model actually settled leaves the queue. Anything
-      // offered but unanswered -- Okkin down, budget spent, DeepSeek refusal --
-      // is still an item: it stays/joins the queue and is asked again next pass.
-      const settled = new Set([...result.byId.keys(), ...result.verdicts.map((verdict) => verdict.id)]);
-      // t2468: a row offered to a structured lane (DeepSeek) got its call and
-      // is never re-offered, answered or not -- that is what re-ran the desk.
-      const announced = new Set(result.asked ?? []);
-      // geo6: an offered row past its capped retry budget (exhausted) stays
-      // queued -- it is shown untriaged, never dropped from the queue.
-      const dormant = (id: string) => triage?.get(id)?.state === "exhausted";
-      for (const item of offered) {
-        if (dormant(item.id)) {
-          tried.delete(item.id);
-          delete calls[item.id];
-          const waiting = splitBag().queue.get(item.id);
-          queue[item.id] = waiting?.reason ?? "controversial";
-          continue;
-        }
-        if (settled.has(item.id) || announced.has(item.id)) {
-          tried.add(item.id);
-          continue;
-        }
-        // not offered to any model here: forget it for the tried-set and keep it
-        // queued, so nothing is skipped.
-        tried.delete(item.id);
-        delete calls[item.id];
-        const waiting = splitBag().queue.get(item.id);
-        queue[item.id] = waiting?.reason ?? "controversial";
-      }
-      const leftovers = offered.filter((item) => !settled.has(item.id)).length;
-      state.okkinSummaries = boundRecord(summaries);
-      state.okkinAnnotations = boundRecord(annotations);
-      state.okkinAnnotationsAt = (state.okkinAnnotationsAt ?? 0) + 1;
-      state.okkinCalls = boundRecord(calls);
-      // Items a model answered leave the queue; the rest stay for a retry.
-      for (const id of result.byId.keys()) delete queue[id];
-      state.okkinQueue = queue;
-      state.okkin = {
-        ran: result.ran,
-        model: result.model,
-        error: result.error ? redactText(result.error) : null,
-        classified: result.classified,
-        unclassified: result.unclassified,
-        itemsPerMinute: Math.round(((result.classified / Math.max(1, result.tookMs)) * 60_000) * 10) / 10,
-        tookMs: result.tookMs,
-        updatedAt: Date.now(),
-      };
-      if (!result.ran) console.error("datum okkin " + (result.error ?? "down"));
-      // geo-p95: a pass that left newly offered work behind (more than the
-      // slice held, or offered rows it did not reach) starts the next pass at
-      // once. t2468: rows already answered, exhausted, or backing off are not
-      // "work" -- the old `tried.size < known.size` test kept the drain (and
-      // the 1 ms passes) spinning forever on the paused-Okkin queue.
-      const held = fresh.length > offered.length - retry.length;
-      // geo6: an empty offer is idle, not a drain. It used to leave okkinDrain
-      // true (a row backing off was "held"), so the drain loop re-ran a 1 ms
-      // all-skip pass every tick.
-      state.okkinDrain = offered.length > 0 && (leftovers > 0 || held);
-      state.okkinIdle = !state.okkinDrain;
-      // t2409: one log line per pass: lane split, fallbacks, queue depth and
-      // the items this pass left for the next one (never dropped, only later).
-      // t2468: skip= rows the ledger holds (never asked again).
-      const bank = state.triage?.counts(passNow);
-      console.error(`datum okkin pass model=${result.model ?? "none"} deepseek=${result.deepseek} okkin=${result.okkin} fallback=${result.fallback} queued=${result.queued} offered=${offered.length} leftover=${leftovers} of=${items.length} skip=${items.length - eligible.length} empty=${result.empty ?? 0} bank=${bank ? `${bank.done}/${bank.trying}/${bank.awaiting}/${bank.exhausted}` : "none"} took=${result.tookMs}ms`);
-      // geo6: answers banked in memory are written over the ledger file every
-      // minute, so a restart resumes with them instead of re-offering the desk.
-      if (state.triage && Date.now() - (state.triageCompactAt ?? 0) >= 60_000) {
-        state.triageCompactAt = Date.now();
-        void state.triage.compactAsync().catch(() => undefined);
-      }
-      markDirty(!state.synthetic);
-      void publish();
-      journal("pass", { offered: offered.length, deepseek: result.deepseek, okkin: result.okkin, fallback: result.fallback, retry: retry.length, fresh: fresh.length, leftover: leftovers, skip: items.length - eligible.length, took: result.tookMs, asked: result.asked?.length ?? 0, askedAt: result.askedAt ?? null });
-    })
-    .catch((error: unknown) => {
-      console.error(redactError(error));
-    })
-    .finally(() => {
-      bag().okkinFlight = null;
-    });
-  return state.okkinFlight;
-}
-
-/**
- * geo-p95: one slice of the queue, shared by the timer and the drain loop.
- * t2548: with ENSEMBLE_TRIAGE=on this is the cheap pass instead.
- */
-/**
  * The operator's pause marker was only read when the process started, so a
  * marker written during a stall did nothing until the next restart. Check it on
  * every pass instead: the file is one stat, and pausing must take effect now.
@@ -1395,84 +1168,24 @@ function maybeGuardDisk(now: number): void {
   guardDisk((process.env.DATUM_DIR ?? process.cwd()).trim() || process.cwd());
 }
 
-function startSlice(state: Bag): Promise<void> | null {
-  if (triagePaused()) return null;
-  try {
-    const items = state.deskOf.map((event) => ({ id: event.id, title: event.title, outlet: event.outlet }));
-    // t2560: the ENSEMBLE_TRIAGE cheap pass is the only triage path in the
-    // desk. It is the only path that can reach DeepSeek, and only for the
-    // escalate/important/ambiguous/duplicate rows it reserves against the
-    // daily budget. Unset: an Okkin-only pass, which never calls DeepSeek,
-    // and no bank of the tried-set (a row is retried, never marked "done").
-    if (ensembleTriageOn()) return cheapPass(state, items);
-    return startOkkinPass(items, undefined, undefined, false) ?? null;
-  } catch (error) {
-    console.error("datum okkin pass failed to start", redactError(error));
-    return null;
-  }
+function waitingRows(state: Bag, now: number): number {
+  return state.deskOf.filter((event) => !state.triage?.holdOff(event.id, now)).length;
 }
 
-/**
- * geo-p95: drain the queue back-to-back. While the last pass still had work
- * (leftovers or rows it never reached) the next slice starts immediately; when
- * a pass settles everything it offered the loop stops and the timer takes
- * over. Nothing is skipped: unsettled rows stay queued for the next slice.
- */
-function maybeDrain(state: Bag): void {
-  if (state.okkinDrain) drain(state);
-  else state.okkinIdle = true;
-}
-
-function drain(state: Bag): void {
-  // t2548: a drain is still one pass per interval; work left over waits for the
-  // next one instead of starting a fresh 1,500-row pass every minute.
-  if (state.okkinFlight || state.synthetic || !triagePassDue(state, Date.now())) return;
-  state.okkinDrain = false;
-  state.okkinIdle = false;
-  markTriagePass(state, Date.now());
-  const flight = startSlice(state);
-  if (!flight) {
-    state.okkinIdle = true;
-    return;
-  }
-  state.okkinFlight = flight
-    .catch((error: unknown) => console.error(redactError(error)))
-    .finally(() => {
-      bag().okkinFlight = null;
-      // Another slice only if the pass left work; otherwise idle.
-      maybeDrain(bag());
-    });
-}
-
-/** geo-p95: continue after a slice kick() started, if it left work behind. */
-function followDrain(state: Bag): void {
-  const flight = state.okkinFlight;
-  if (!flight) return;
-  void flight
-    .catch(() => undefined)
-    .finally(() => {
-      if (bag().okkinFlight === null) maybeDrain(bag());
-    });
-}
-
-/** t2468: is there any row an idle pass could still ask a model about? */
+/** Is there any row a pass could ask a model about now? */
 export function hasTriageWork(state: Bag, now = Date.now()): boolean {
-  if (triagePaused()) return false;
-  const triage = state.triage;
-  for (const event of state.deskOf) {
-    if (state.okkinTried.has(event.id)) continue;
-    if (triage?.holdOff(event.id, now)) continue;
-    return true;
-  }
-  return false;
+  return !triagePaused() && waitingRows(state, now) > 0;
 }
 
 /**
- * t2548: is a triage pass due? Once per TRIAGE_PASS_INTERVAL_MS (15 min), with
- * the 1 min slack of nextPassAt. A process that never ran one is due at once.
+ * Is a triage pass due? Once per interval, and sooner when a lane that failed
+ * has rested long enough to be tested again, so the waiting rows go through
+ * soon after the outage ends. A process that never ran one is due at once.
  */
 export function triagePassDue(state: Bag, now: number, env: Record<string, string | undefined> = process.env): boolean {
-  return passDue(state.triagePassAt ?? persistedPassAt(env) ?? null, passIntervalMs(env), now);
+  if (passDue(state.triagePassAt ?? persistedPassAt(env) ?? null, passIntervalMs(env), now)) return true;
+  const primary: LaneName = triageMode(env) === "cloud" ? "cloud" : "local";
+  return state.lanes !== undefined && state.lanes.get(primary).failure !== null && !state.lanes.resting(primary, now);
 }
 
 /**
@@ -1507,17 +1220,21 @@ function markTriagePass(state: Bag, now: number): void {
 }
 
 /**
- * t2548: one cheap pass (ENSEMBLE_TRIAGE=on): every new desk row through the
- * free local sort, escalations batched to DeepSeek, the ledger as the dedupe.
- * The answers land in the same annotation maps the split pass fills, so the
- * desk renders them unchanged; nothing a lane cannot take is marked, so those
- * rows are offered again next pass.
+ * Start one triage pass (triage-lane-run.ts) over the rows on the desk and put
+ * its answers on them. A row no lane could take stays as it is and is offered
+ * again by a later pass.
  */
-function cheapPass(state: Bag, items: { id: string; title: string; outlet: string }[]): Promise<void> | null {
+function startTriagePass(state: Bag, now: number): void {
   const ledger = state.triage;
-  if (!ledger) return null;
-  return runCheapPass(items, ledger)
-    .then(({ run }) => {
+  if (!ledger || state.okkinFlight || state.synthetic || triagePaused()) return;
+  const rows = state.deskOf.map((event) => ({ id: event.id, title: event.title, outlet: event.outlet }));
+  // A pass that only tests whether the cloud is back leaves the graphics card alone.
+  const localAllowed = passDue(state.localPassAt ?? null, passIntervalMs(process.env), now);
+  const before = laneSignature(state);
+  markTriagePass(state, now);
+  state.okkinFlight = runTriageLane(rows, { ledger, health: state.lanes, budget: (state.budget ??= defaultBudget()), localAllowed })
+    .then((run) => {
+      if (run.local.ran) state.localPassAt = now;
       const annotations = { ...state.okkinAnnotations };
       const summaries = { ...state.okkinSummaries };
       for (const [id, triage] of run.answers) {
@@ -1527,49 +1244,61 @@ function cheapPass(state: Bag, items: { id: string; title: string; outlet: strin
       state.okkinAnnotations = boundRecord(annotations);
       state.okkinAnnotationsAt = (state.okkinAnnotationsAt ?? 0) + 1;
       state.okkinSummaries = boundRecord(summaries);
+      const answered = run.sortedLocally + run.cloudAnswered;
       state.okkin = {
-        ran: run.okkin.ran || run.deepseek.ran,
-        model: run.okkin.model ?? (run.deepseek.ran ? "deepseek (cloud via Jev)" : null),
-        error: redactText(run.okkin.error ?? run.deepseek.reason ?? "") || null,
-        classified: run.sortedLocally + run.deepseekAnswered,
+        ran: run.local.ran || run.cloud.ran,
+        model: run.local.model ?? (run.cloud.ran ? "cloud" : null),
+        error: triageNow(state).state === "down" ? triageNow(state).message : null,
+        classified: answered,
         unclassified: run.waiting,
-        itemsPerMinute: itemsPerMinute(run.sortedLocally, run.tookMs),
+        itemsPerMinute: itemsPerMinute(answered, run.tookMs),
         tookMs: run.tookMs,
         updatedAt: Date.now(),
       };
-      state.okkinDrain = false;
-      state.okkinIdle = true;
-      console.error(passLine(run));
-      // B8: the pass just published a desk; anything keyed by a row it no
-      // longer holds is history (see pruneSideTables).
+      console.error(redactText(passLine(run)));
+      // B8: anything keyed by a row the desk no longer holds is history.
       const pruned = pruneSideTables(state);
       if (pruned > 0) console.error(`datum side tables pruned ${pruned} entries; desk rows kept ${state.deskOf.length}`);
-      // t2548: free sources are added, so coverage is reported, not capped.
       journal("pass", {
         feeds: FEEDS.length,
         offered: run.newRows,
-        deepseek: run.deepseekAnswered,
-        okkin: run.sortedLocally,
-        fallback: 0,
-        retry: 0,
-        fresh: run.newRows,
-        leftover: run.waiting,
+        cloud: run.cloudAnswered,
+        local: run.sortedLocally,
+        calls: run.cloud.calls + run.local.calls,
+        waiting: run.waiting,
         skip: run.heldByLedger,
         took: run.tookMs,
-        asked: run.deepseekAnswered,
       });
-      if (run.answers.size > 0) {
+      // Publish new answers, and also a lane that went down or came back.
+      if (run.answers.size > 0 || laneSignature(state) !== before) {
         markDirty(!state.synthetic);
         void publish();
-        void state.triage?.compactAsync().catch(() => undefined);
       }
+      void state.triage?.compactAsync().catch(() => undefined);
     })
     .catch((error: unknown) => {
-      console.error("datum cheap pass failed", redactError(error));
+      console.error("datum triage pass failed", redactError(error));
     })
     .finally(() => {
       bag().okkinFlight = null;
     });
+}
+
+/** Changes when a lane goes down or comes back, so the page is published again. */
+function laneSignature(state: Bag): string {
+  return triageNow(state).message;
+}
+
+/** The state of headline sorting in plain words: page, status routes and alert all read this. */
+function triageNow(state: Bag): TriageView {
+  return triageView({
+    health: state.lanes,
+    primary: triageMode(process.env) === "cloud" ? "cloud" : "local",
+    fallback: okkinFallbackOn(process.env),
+    paused: triagePaused(),
+    synthetic: state.synthetic,
+    budgetSpent: (state.budget ??= defaultBudget()).snapshot().paused,
+  });
 }
 
 function kick(now: number): void {
@@ -1578,14 +1307,9 @@ function kick(now: number): void {
   const state = bag();
   if (state.synthetic) return;
   const due = FEEDS.some((feed) => (state.slots.get(feed.id)?.nextAt ?? 0) <= now) || state.gdeltNextAt <= now;
-  // t2548: a pass runs once per triage interval, not once per kick. Feed polls
-  // keep their own cadence; a pass only starts when triagePassDue says so, and
-  // a drain no longer chains passes back-to-back every minute.
-  if (!due && !state.okkinFlight && hasTriageWork(state, now) && triagePassDue(state, now)) {
-    markTriagePass(state, now);
-    state.okkinFlight = startSlice(state);
-    followDrain(state);
-  }
+  // A pass runs when triagePassDue says so, not once per kick. Feed polls keep
+  // their own cadence and never wait for a model.
+  if (!due && !state.okkinFlight && triagePassDue(state, now) && hasTriageWork(state, now)) startTriagePass(state, now);
   if (!due || state.flight) return;
   state.flight = refreshDue(now)
     .then(() => {
@@ -1596,13 +1320,8 @@ function kick(now: number): void {
       void publish();
     })
     .then(() => {
-      if (!triagePassDue(bag(), Date.now())) return;
-      // The pass re-publishes when annotations land; its promise is kept for tests.
-      markTriagePass(bag(), Date.now());
-      // t2560: the ENSEMBLE_TRIAGE cheap pass is the only triage path; with it
-      // unset no triage pass runs at all (the old DeepSeek split pass is gone).
-      state.okkinFlight = startSlice(state) ?? state.okkinFlight;
-      followDrain(state);
+      const at = Date.now();
+      if (triagePassDue(bag(), at) && hasTriageWork(bag(), at)) startTriagePass(bag(), at);
     })
     .catch((error) => console.error(redactError(error)))
     .finally(() => {
@@ -1709,7 +1428,6 @@ function emptySnapshot(now: number): Snapshot {
     ledger: bag().ledger,
     deskOf: bag().deskOf,
     okkin: null,
-    okkinSplit: splitWindow(splitBag(), now),
     summaries: bag().okkinSummaries ?? {},
   };
 }
@@ -1837,12 +1555,15 @@ async function buildAndPublish(): Promise<void> {
  */
 export function triageStatus(now = Date.now()): {
   deskRows: number;
-  tried: number;
+  /** Rows a model has not sorted yet and could be asked about now. */
+  waiting: number;
   hasWork: boolean;
   due: boolean;
   intervalMs: number;
-  /** t2800u: cloud (DeepSeek via Jev) unless data/OKKIN_TAKEOVER or TRIAGE_PRIMARY_LANE=okkin. */
+  /** Cloud unless data/OKKIN_TAKEOVER exists or TRIAGE_PRIMARY_LANE=okkin. */
   mode: "cloud" | "okkin-emergency";
+  /** What the page says about sorting, and the state of each lane. */
+  view: TriageView;
   /** Wall-clock caps (ms) of one cloud pass and one local Okkin pass, and the row cap. */
   passBudgetMs: number;
   okkinPassBudgetMs: number;
@@ -1863,11 +1584,12 @@ export function triageStatus(now = Date.now()): {
   state.triage ??= new TriageLedger(triageLedgerPath());
   return {
     deskRows: state.deskOf.length,
-    tried: state.okkinTried.size,
+    waiting: waitingRows(state, now),
     hasWork: hasTriageWork(state, now),
     due: triagePassDue(state, now),
     intervalMs: passIntervalMs(process.env),
     mode: triageMode(process.env),
+    view: triageNow(state),
     passBudgetMs: triagePassBudgetMs(process.env),
     okkinPassBudgetMs: okkinPassBudgetMs(process.env),
     maxRows: triagePassMaxRows(process.env),

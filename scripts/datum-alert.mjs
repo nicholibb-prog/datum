@@ -1,14 +1,13 @@
 #!/usr/bin/env node
 /**
- * Item: the desk failed silently. The cheap triage lane answered nothing for
- * 27 h; four feeds were dead for days; nothing wrote a line an operator would
- * see. This script is called by the supervisor every minute, reads the two
- * cheap JSON routes, and appends one ALERT line on a transition (not per probe).
+ * Says so when the desk stops working properly. It reads the two cheap JSON
+ * routes and prints one ALERT line when something breaks and one OK line when
+ * it recovers, not a line per check.
  *
- *   node scripts/datum-alert.mjs [baseUrl] [stateFile]
+ *   npm run watch                                   check once a minute, until closed
+ *   node scripts/datum-alert.mjs [baseUrl] [stateFile]   check once
  *
- * Exit code is always 0: an alert script that fails the supervisor is worse
- * than one that misses a line.
+ * Exit code is always 0, so a scheduled task that runs it never looks broken.
  */
 import { readFileSync, writeFileSync } from "node:fs";
 import { resolve } from "node:path";
@@ -32,7 +31,8 @@ export const DESK_STALE_MS = 10 * 60_000;
  */
 export function evaluate(now, prev = {}) {
   const feedStrikes = now.feedsFailed > FEED_FAIL_LIMIT ? (prev.feedStrikes ?? 0) + 1 : 0;
-  const laneBad = Boolean(now.triageError) && (now.triageClassified ?? 0) === 0;
+  // The status route sets `error` only while the model lane in use is down.
+  const laneBad = Boolean(now.triageError);
   const laneStrikes = laneBad ? (prev.laneStrikes ?? 0) + 1 : 0;
   const deskBad = now.deskWarm === false || (now.deskAgeMs ?? 0) > DESK_STALE_MS;
   const deskStrikes = deskBad ? (prev.deskStrikes ?? 0) + 1 : 0;
@@ -51,10 +51,10 @@ export function evaluate(now, prev = {}) {
 
   if (!laneAlert && laneStrikes >= STRIKES) {
     laneAlert = true;
-    alerts.push(`ALERT triage: ${now.triageError} (classified 0)`);
+    alerts.push(`ALERT sorting: ${now.triageError}`);
   } else if (laneAlert && laneStrikes === 0) {
     laneAlert = false;
-    alerts.push(`OK triage: lane classifying again (model ${now.triageModel ?? "unknown"})`);
+    alerts.push("OK sorting: headlines are being sorted again");
   }
 
   if (!deskAlert && deskStrikes >= STRIKES) {
@@ -82,9 +82,7 @@ async function readJson(url) {
   return response.json();
 }
 
-async function main() {
-  const base = (process.argv[2] ?? "http://127.0.0.1:43123").replace(/\/$/, "");
-  const stateFile = process.argv[3] ?? "data/datum-alert-state.json";
+async function check(base, stateFile) {
   let prev = {};
   try {
     prev = JSON.parse(readFileSync(stateFile, "utf8"));
@@ -98,8 +96,6 @@ async function main() {
       feedsFailed: Array.isArray(health.feedsFailed) ? health.feedsFailed.length : 0,
       feedIds: Array.isArray(health.feedsFailed) ? health.feedsFailed : [],
       triageError: triage.error ?? null,
-      triageClassified: triage.classified ?? 0,
-      triageModel: triage.model ?? null,
       deskWarm: health.warm === true,
       deskAgeMs: typeof health.ageMs === "number" ? health.ageMs : null,
       deskPhase: health.phase ?? null,
@@ -114,11 +110,22 @@ async function main() {
   for (const line of alerts) console.log(`${new Date().toISOString()} ${line}`);
 }
 
-if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
-  // stderr is discarded by the supervisor, so a failing probe cannot spam the
-  // operator log; exit 0 so a bad probe never fails the supervisor either.
-  main().catch((error) => {
-    console.error(`datum-alert: ${error instanceof Error ? error.message : String(error)}`);
-    process.exit(0);
-  });
+async function main() {
+  const args = process.argv.slice(2);
+  const watch = args.includes("--watch");
+  const [base = "http://127.0.0.1:43123", stateFile = "data/datum-alert-state.json"] = args.filter((arg) => arg !== "--watch");
+  let silent = false;
+  do {
+    try {
+      await check(base.replace(/\/$/, ""), stateFile);
+      if (silent) console.log(`${new Date().toISOString()} OK desk: answering again`);
+      silent = false;
+    } catch (error) {
+      if (!silent) console.log(`${new Date().toISOString()} ALERT desk: not answering at ${base} (${error instanceof Error ? error.message : String(error)})`);
+      silent = true;
+    }
+    if (watch) await new Promise((done) => setTimeout(done, 60_000));
+  } while (watch);
 }
+
+if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) await main();

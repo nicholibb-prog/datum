@@ -589,6 +589,11 @@ export function Dashboard({ initial }: { initial: Snapshot }) {
           >
             {healthReport.text}
           </p>
+          {/* Headlines still arrive when no model sorts them, so this is one calm
+              line. Always mounted, for the same reason as the line above. */}
+          <p className="status-triage" aria-live={railSpeaks || health.offline ? "off" : "polite"} aria-atomic="true">
+            {snap.triage?.state === "down" || snap.triage?.state === "paused" ? snap.triage.message : ""}
+          </p>
           {health.offline ? (
             <OfflineNotice health={health} retryAt={() => retryAtRef.current} onRetry={() => retryRef.current()} />
           ) : null}
@@ -602,6 +607,7 @@ export function Dashboard({ initial }: { initial: Snapshot }) {
               </p>
             ) : null}
             <p className="status-progress">{railProgressLine(progress)}</p>
+            {snap.triage ? <p className="status-lanes">{snap.triage.lanes.map((lane) => lane.message).join(" · ")}</p> : null}
           </details>
         </div>
       </header>

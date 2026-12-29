@@ -37,7 +37,6 @@ export const OKKIN_KEEP_ALIVE_DEFAULT = "20s";
 
 export const DEEPSEEK_DAILY_BUDGET_USD_DEFAULT = 0.1;
 export const DEEPSEEK_BATCH_SIZE_DEFAULT = 25;
-export const DEEPSEEK_CONCURRENCY_DEFAULT = 1;
 
 export const TRIAGE_LEDGER_MAX_DAYS_DEFAULT = 30;
 export const TRIAGE_LEDGER_MAX_ENTRIES_DEFAULT = 20_000;
@@ -127,11 +126,6 @@ export function deepseekDailyBudgetUsd(env: Env = process.env): number {
 
 export function deepseekLaneBatchSize(env: Env = process.env): number {
   return Math.floor(num(env.DEEPSEEK_BATCH_SIZE, DEEPSEEK_BATCH_SIZE_DEFAULT, 1, 50));
-}
-
-/** One call in flight by default: a cheap lane, not a fan-out. */
-export function deepseekLaneConcurrency(env: Env = process.env): number {
-  return Math.floor(num(env.DEEPSEEK_LANE_CONCURRENCY, DEEPSEEK_CONCURRENCY_DEFAULT, 1, 4));
 }
 
 export function ledgerMaxDays(env: Env = process.env): number {

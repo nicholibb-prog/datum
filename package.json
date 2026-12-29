@@ -10,6 +10,8 @@
     "prestart": "node scripts/preflight.mjs",
     "start": "NEXT_TELEMETRY_DISABLED=1 node --experimental-strip-types scripts/next-bind.mjs start",
     "okkin": "node --experimental-strip-types scripts/okkin.mjs",
+    "watch": "node scripts/datum-alert.mjs --watch",
+    "triage": "node --experimental-strip-types scripts/triage.mjs",
     "lint": "eslint",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",

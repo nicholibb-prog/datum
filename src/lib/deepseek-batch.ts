@@ -5,6 +5,7 @@
  * retry); no row is dropped and no verdict is guessed.
  */
 import { chatRequest, deepseekModel } from "@/lib/deepseek";
+import { failureFromStatus, type LaneFailure } from "@/lib/lane-health";
 import { parseTriage, type Triage } from "@/lib/okkin";
 
 type Env = Record<string, string | undefined>;
@@ -66,6 +67,8 @@ export function parseBatchReply(content: string, ids: string[]): Map<string, Tri
 export interface BatchCall {
   ok: boolean;
   error?: string;
+  /** Set when the lane itself is down, not one row's answer. */
+  failure?: LaneFailure;
   byId: Map<string, Triage>;
 }
 
@@ -80,7 +83,7 @@ export async function deepseekBatch(
   try {
     request = chatRequest(batchPrompt(rows), env);
   } catch (error) {
-    return { ok: false, error: error instanceof Error ? error.message : "bad crew-lite host", byId: new Map() };
+    return { ok: false, error: error instanceof Error ? error.message : "bad crew-lite host", failure: { kind: "rejected", detail: "bad address" }, byId: new Map() };
   }
   let response: Response;
   try {
@@ -93,9 +96,9 @@ export async function deepseekBatch(
     });
   } catch (error) {
     const timedOut = error instanceof Error && error.name === "TimeoutError";
-    return { ok: false, error: timedOut ? "timeout" : "crew-lite unreachable", byId: new Map() };
+    return { ok: false, error: timedOut ? "timeout" : "crew-lite unreachable", failure: { kind: timedOut ? "timeout" : "unreachable" }, byId: new Map() };
   }
-  if (!response.ok) return { ok: false, error: `crew-lite ${response.status}`, byId: new Map() };
+  if (!response.ok) return { ok: false, error: `crew-lite ${response.status}`, failure: failureFromStatus(response.status), byId: new Map() };
   let payload: unknown = null;
   try {
     payload = await response.json();
@@ -103,8 +106,8 @@ export async function deepseekBatch(
     payload = null;
   }
   const content = (payload as { choices?: { message?: { content?: unknown } }[] } | null)?.choices?.[0]?.message?.content;
-  if (typeof content !== "string" || !content.trim()) return { ok: false, error: "empty reply", byId: new Map() };
+  if (typeof content !== "string" || !content.trim()) return { ok: false, error: "empty reply", failure: { kind: "bad-reply" }, byId: new Map() };
   const byId = parseBatchReply(content, rows.map((row) => row.id));
-  if (byId.size === 0) return { ok: false, error: `unparsable batch (${deepseekModel(env)})`, byId };
+  if (byId.size === 0) return { ok: false, error: `unparsable batch (${deepseekModel(env)})`, failure: { kind: "bad-reply" }, byId };
   return { ok: true, byId };
 }

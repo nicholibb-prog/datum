@@ -11,6 +11,7 @@ import { describe, expect, it } from "vitest";
 
 import { BudgetGuard } from "@/lib/triage-budget";
 import { estimateSpend } from "@/lib/triage-estimate";
+import { LANE_RETRY_FIRST_MS, LaneHealth } from "@/lib/lane-health";
 import { runTriageLane, triageMode } from "@/lib/triage-lane-run";
 import { TriageLedger } from "@/lib/triage-ledger";
 
@@ -25,7 +26,7 @@ interface Fake {
   doFetch: typeof fetch;
 }
 
-function net(plan: (id: string) => string, opts: { down?: boolean; dsDown?: boolean } = {}): Fake {
+function net(plan: (id: string) => string, opts: { down?: boolean; dsDown?: boolean; dsStatus?: number; dsThrow?: string; dsSkip?: string } = {}): Fake {
   const okkin: string[][] = [];
   const ds: string[][] = [];
   const unloads: { model: string; keep_alive: unknown }[] = [];
@@ -66,8 +67,9 @@ function net(plan: (id: string) => string, opts: { down?: boolean; dsDown?: bool
         .filter((line) => /^r\d+ \| /.test(line))
         .map((line) => line.split(" | ")[0]!);
       ds.push(ids);
-      if (opts.dsDown) return new Response("cap", { status: 429 });
-      const rows = ids.map((id) => ({ id, geo: "yes", category: "conflict", countries: [], summary: `ds ${id}` }));
+      if (opts.dsThrow) throw Object.assign(new Error("no answer"), { name: opts.dsThrow });
+      if (opts.dsDown || opts.dsStatus) return new Response("no", { status: opts.dsStatus ?? 429 });
+      const rows = ids.filter((id) => id !== opts.dsSkip).map((id) => ({ id, geo: "yes", category: "conflict", countries: [], summary: `ds ${id}` }));
       return Response.json({ choices: [{ message: { content: JSON.stringify({ rows }) } }] });
     }
     return new Response("not found", { status: 404 });
@@ -93,7 +95,7 @@ describe("t2548 cheap triage lane", () => {
     expect(f.okkin).toHaveLength(0);
     expect(f.unloads).toHaveLength(0);
     expect(f.ds.map((batch) => batch.length)).toEqual([25, 5]);
-    expect(run.deepseekAnswered).toBe(30);
+    expect(run.cloudAnswered).toBe(30);
     expect(run.sortedLocally).toBe(0);
     expect(run.waiting).toBe(0);
     expect(book.counts().done).toBe(30);
@@ -184,7 +186,7 @@ describe("t2548 cheap triage lane", () => {
     const run = await runTriageLane(rows(3), { env: { ...ENV, TRIAGE_PRIMARY_LANE: "okkin" }, ledger: book, mem: { totalKb: 100, availableKb: 10 }, doFetch: f.doFetch, budget: new BudgetGuard(null, 0.1) });
     expect(run.waiting).toBe(3);
     expect(f.okkin).toHaveLength(0);
-    expect(run.okkin.error).toContain("RAM");
+    expect(run.local.failure).toEqual({ kind: "memory", detail: "90% used, limit 70%" });
     expect(book.counts().done).toBe(0);
   });
 
@@ -196,13 +198,13 @@ describe("t2548 cheap triage lane", () => {
     const f = net(() => "escalate");
     const env = { ...ENV, TRIAGE_OKKIN_FALLBACK: "off" };
     const paused = await runTriageLane(rows(2), { env, ledger: book, mem: OK_MEM, doFetch: f.doFetch, budget, now: morning });
-    expect(paused.deepseek.paused).toBe(true);
+    expect(paused.cloud.budgetSpent).toBe(true);
     expect(f.ds).toHaveLength(0);
     expect(paused.waiting).toBe(2);
     expect(book.counts().done).toBe(0);
     const tomorrow = Date.UTC(2026, 10, 22, 8, 0);
     const resumed = await runTriageLane(rows(2), { env, ledger: book, mem: OK_MEM, doFetch: f.doFetch, budget, now: tomorrow });
-    expect(resumed.deepseekAnswered).toBe(2);
+    expect(resumed.cloudAnswered).toBe(2);
     expect(f.ds.map((batch) => batch.length)).toEqual([2]);
   });
 
@@ -218,6 +220,88 @@ describe("t2548 cheap triage lane", () => {
     expect(f.unloads).toHaveLength(1);
   });
 });
+describe("a lane that is down is loud and harmless", () => {
+  const T = Date.UTC(2026, 11, 8, 12, 0);
+  const env = { ...ENV, TRIAGE_OKKIN_FALLBACK: "off" };
+
+  it.each([
+    ["wrong key", { dsStatus: 401 }, "auth"],
+    ["out of credit", { dsStatus: 402 }, "billing"],
+    ["rate limit", { dsStatus: 429 }, "rate"],
+    ["overloaded", { dsStatus: 529 }, "overloaded"],
+    ["timeout", { dsThrow: "TimeoutError" }, "timeout"],
+    ["no connection", { dsThrow: "TypeError" }, "unreachable"],
+  ])("%s: an outage of a whole day uses up no row's tries, and the backlog drains afterwards", async (_name, broken, kind) => {
+    const book = new TriageLedger(null);
+    const health = new LaneHealth();
+    const budget = new BudgetGuard(null, 0.1);
+    const down = net(() => "other", broken);
+    // A pass every two minutes for 24 hours, as if nothing paced the desk.
+    for (let at = T; at < T + 24 * 3_600_000; at += 120_000) {
+      const run = await runTriageLane(rows(60), { env, ledger: book, health, mem: OK_MEM, doFetch: down.doFetch, budget, now: at });
+      expect(run.cloud.failure?.kind).toBe(kind);
+      expect(run.cloud.calls).toBeLessThanOrEqual(1);
+      expect(run.waiting).toBe(60);
+    }
+    expect(book.counts()).toEqual({ done: 0, trying: 0, awaiting: 0, exhausted: 0 });
+    // The breaker: about 50 test calls in a day, not one per pass (720).
+    expect(down.ds.length).toBeLessThan(60);
+    expect(budget.snapshot(T).spentUsd).toBe(0);
+
+    const later = T + 25 * 3_600_000;
+    const up = net(() => "other");
+    const run = await runTriageLane(rows(60), { env, ledger: book, health, mem: OK_MEM, doFetch: up.doFetch, budget, now: later });
+    expect(run.cloudAnswered).toBe(60);
+    expect(run.waiting).toBe(0);
+    expect(health.get("cloud").failure).toBeNull();
+  });
+
+  it("Ollama off all day: no tries used, sorted when it comes back", async () => {
+    const book = new TriageLedger(null);
+    const health = new LaneHealth();
+    const local = { ...ENV, TRIAGE_PRIMARY_LANE: "okkin" };
+    const down = net(() => "other", { down: true });
+    for (let at = T; at < T + 24 * 3_600_000; at += 600_000) {
+      const run = await runTriageLane(rows(5), { env: local, ledger: book, health, mem: OK_MEM, doFetch: down.doFetch, budget: new BudgetGuard(null, 0.1), now: at });
+      expect(run.local.failure).toEqual({ kind: "unreachable" });
+    }
+    expect(book.counts().exhausted + book.counts().trying).toBe(0);
+    const up = net(() => "other");
+    const run = await runTriageLane(rows(5), { env: local, ledger: book, health, mem: OK_MEM, doFetch: up.doFetch, budget: new BudgetGuard(null, 0.1), now: T + 25 * 3_600_000 });
+    expect(run.sortedLocally).toBe(5);
+  });
+
+  it("asks nothing while the lane rests, then sends one batch as a test", async () => {
+    const health = new LaneHealth();
+    const f = net(() => "other", { dsStatus: 402 });
+    const pass = (now: number) => runTriageLane(rows(60), { env, ledger: new TriageLedger(null), health, mem: OK_MEM, doFetch: f.doFetch, budget: new BudgetGuard(null, 0.1), now });
+    await pass(T);
+    await pass(T + LANE_RETRY_FIRST_MS - 1);
+    expect(f.ds).toHaveLength(1);
+    await pass(T + LANE_RETRY_FIRST_MS);
+    expect(f.ds).toHaveLength(2);
+    // Twice as long the second time.
+    await pass(T + 2 * LANE_RETRY_FIRST_MS);
+    expect(f.ds).toHaveLength(2);
+  });
+
+  it("a pass that only tests the cloud leaves the graphics card alone", async () => {
+    const f = net(() => "other", { dsStatus: 529 });
+    const run = await runTriageLane(rows(5), { env: ENV, ledger: new TriageLedger(null), mem: OK_MEM, doFetch: f.doFetch, budget: new BudgetGuard(null, 0.1), localAllowed: false });
+    expect(run.mode).toBe("cloud");
+    expect(f.okkin).toHaveLength(0);
+  });
+
+  it("counts a try only for the row a good reply left out", async () => {
+    const book = new TriageLedger(null);
+    const f = net(() => "other", { dsSkip: "r2" });
+    const run = await runTriageLane(rows(3), { env, ledger: book, mem: OK_MEM, doFetch: f.doFetch, budget: new BudgetGuard(null, 0.1) });
+    expect(run.cloud.failure).toBeNull();
+    expect(run.cloudAnswered).toBe(2);
+    expect(book.get("r2")).toMatchObject({ state: "trying", tries: 1 });
+  });
+});
+
 describe("t2548 estimated DeepSeek spend", () => {
   it("is under $0.10 a day at the measured volume", () => {
     // 1,181 rows/hour, 10% escalate, Okkin 6/call, DeepSeek 25/call,

@@ -1,22 +1,15 @@
-import { existsSync } from "node:fs";
-import { join } from "node:path";
-
 import { triageStatus } from "@/lib/cache";
 import { spendReport } from "@/lib/spend-report";
 import { currentDesk } from "@/lib/desk-store";
 
 /**
- * Triage observability. The cheap lane can fail silently for hours (it did for
- * 27 h: every pass returned "unparsable lane reply" and the ledger stayed put).
- * This route answers from the published snapshot, like /api/health, so it never
- * builds: model, last error, rows sorted, rows waiting, and the pause marker.
+ * Why headlines are or are not being sorted. Answers from memory, like
+ * /api/health, so it never builds a desk and never calls a model. `error` is a
+ * plain sentence, set only while the lane in use is down; `lanes` says the same
+ * for each model on its own.
  */
 export async function GET() {
   const snap = currentDesk();
-  const dir = (process.env.DATUM_DIR ?? process.cwd()).trim() || process.cwd();
-  const paused = ["OKKIN_PAUSE", "OKKIN_PAUSE.txt", "OKKIN_PAUSE.json"].some((name) =>
-    existsSync(join(dir, "data", name)),
-  );
   const scheduler = triageStatus();
   const spend = spendReport(Date.now());
   // The live last-pass record first; the published snapshot is the fallback for
@@ -26,9 +19,13 @@ export async function GET() {
     {
       ok: true,
       warm: snap != null,
-      paused,
+      paused: scheduler.view.state === "paused",
       model: okkin?.model ?? null,
-      error: okkin?.error ?? null,
+      state: scheduler.view.state,
+      message: scheduler.view.message,
+      error: scheduler.view.state === "down" ? scheduler.view.message : null,
+      lanes: scheduler.view.lanes,
+      waiting: scheduler.waiting,
       classified: okkin?.classified ?? 0,
       unclassified: okkin?.unclassified ?? 0,
       itemsPerMinute: okkin?.itemsPerMinute ?? 0,

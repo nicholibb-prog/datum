@@ -7,15 +7,13 @@ const healthy = {
   feedsFailed: 0,
   feedIds: [],
   triageError: null,
-  triageClassified: 40,
-  triageModel: "okkin-lite:latest",
   deskWarm: true,
   deskAgeMs: 30_000,
   deskPhase: "settled",
 };
 const deskStale = { ...healthy, deskAgeMs: DESK_STALE_MS + 60_000, deskPhase: "fetching" };
 const feedBad = { ...healthy, feedsOk: 120, feedsFailed: 7, feedIds: ["a", "b", "c"] };
-const laneBad = { ...healthy, triageError: "unparsable lane reply", triageClassified: 0 };
+const laneBad = { ...healthy, triageError: "The cloud model is out of credit. New headlines keep their word-rule labels until then." };
 
 function run(inputs: object[]) {
   let state = {};
@@ -47,8 +45,8 @@ describe("failure alerting (transition only)", () => {
 
   it("alerts on a dead triage lane and says OK when it recovers", () => {
     const { lines } = run([laneBad, laneBad, laneBad, laneBad, healthy]);
-    expect(lines[0]).toContain("ALERT triage");
-    expect(lines[1]).toContain("OK triage");
+    expect(lines[0]).toContain("ALERT sorting: The cloud model is out of credit");
+    expect(lines[1]).toContain("OK sorting");
     expect(lines).toHaveLength(2);
   });
 
@@ -74,14 +72,14 @@ describe("failure alerting (transition only)", () => {
   });
 
   it("alerts on feeds and lane independently", () => {
-    const both = { ...feedBad, triageError: "timeout", triageClassified: 0 };
+    const both = { ...feedBad, triageError: "timeout" };
     const { lines } = run([both, both, both]);
     expect(lines.some((line) => line.includes("ALERT feeds"))).toBe(true);
-    expect(lines.some((line) => line.includes("ALERT triage"))).toBe(true);
+    expect(lines.some((line) => line.includes("ALERT sorting"))).toBe(true);
   });
 });
 
-describe("alert CLI runs when invoked by the supervisor (item 190)", () => {
+describe("alert CLI runs when run on its own", () => {
   it("writes the state file and stays quiet while both routes are healthy", async () => {
     const { execFile } = await import("node:child_process");
     const { createServer } = await import("node:http");
