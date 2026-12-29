@@ -8,12 +8,16 @@
  *      a bounded slice (or it does the whole pass, when it is the primary lane);
  *   4. bank the answers in the ledger, so a row is never asked twice.
  *
+ * A headline with contact details in it never goes to the cloud (privacy-gate.ts).
+ * It keeps its word-rule label unless the local model is doing the work.
+ *
  * A lane that refuses a call is closed for a while (lane-health.ts) and the pass
  * stops asking it. The rows wait without using up a try. Only a row whose own
  * answer is missing from a good reply counts one.
  */
 import type { Triage } from "@/lib/okkin";
 import { LaneHealth, type LaneFailure } from "@/lib/lane-health";
+import { holdsPrivateDetail } from "@/lib/privacy-gate";
 import { BudgetGuard } from "@/lib/triage-budget";
 import { batchEstimateUsd } from "@/lib/triage-estimate";
 import { laneAsTriage, type LaneRow } from "@/lib/triage-lane";
@@ -42,6 +46,8 @@ export interface LaneResult {
   waiting: number;
   /** Of those, rows beyond the per-pass cap (newest are offered first). */
   deferred: number;
+  /** Rows kept off the cloud because they carry contact details. They do not count as waiting. */
+  keptPrivate: number;
   answers: Map<string, Triage>;
   local: { ran: boolean; model: string | null; failure: LaneFailure | null; calls: number };
   cloud: { ran: boolean; calls: number; failure: LaneFailure | null; budgetSpent: boolean; spentTodayUsd: number; budgetUsd: number };
@@ -101,6 +107,7 @@ export async function runTriageLane(rows: LaneRow[], options: LaneOptions): Prom
     cloudAnswered: 0,
     waiting: 0,
     deferred: 0,
+    keptPrivate: 0,
     answers: new Map(),
     local: { ran: false, model: null, failure: null, calls: 0 },
     cloud: { ran: false, calls: 0, failure: null, budgetSpent: opened.paused, spentTodayUsd: opened.spentUsd, budgetUsd: opened.budgetUsd },
@@ -147,7 +154,9 @@ export async function runTriageLane(rows: LaneRow[], options: LaneOptions): Prom
   } else {
     await localLane(offered, context);
   }
-  result.waiting = offered.filter((row) => !result.answers.has(row.id)).length + result.deferred;
+  const unanswered = offered.filter((row) => !result.answers.has(row.id));
+  result.keptPrivate = mode === "cloud" ? unanswered.filter((row) => holdsPrivateDetail(row.title, row.outlet)).length : 0;
+  result.waiting = unanswered.length - result.keptPrivate + result.deferred;
   for (const id of result.answers.keys()) ledger.markDone(id, now);
   result.tookMs = Math.max(1, Date.now() - started);
   return result;
@@ -197,8 +206,10 @@ async function localLane(rows: LaneRow[], ctx: PassContext): Promise<void> {
 }
 
 /** The cloud lane: one call at a time, stopped by the first failure, the budget or the clock. */
-async function cloudLane(rows: LaneRow[], ctx: PassContext): Promise<void> {
+async function cloudLane(offered: LaneRow[], ctx: PassContext): Promise<void> {
   const { env, now, doFetch, ledger, budget, result, health } = ctx;
+  // The only way to the cloud call below, and nothing private gets past it.
+  const rows = offered.filter((row) => !holdsPrivateDetail(row.title, row.outlet));
   if (health.resting("cloud", now)) {
     result.cloud.failure = health.get("cloud").failure;
     return;

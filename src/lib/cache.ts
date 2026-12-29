@@ -30,6 +30,7 @@ import { expandPins, mentionUrls, pinsFromExport, type PlacePin } from "@/lib/pi
 import { isSeedMode, seedRawItems } from "@/lib/seed-fixture";
 import type { DropLedger } from "@/lib/drop-log";
 import { markShown, recordPublished, freshStore, freshnessNow } from "@/lib/freshness-store";
+import { holdsPrivateDetail } from "@/lib/privacy-gate";
 import { nextPollAt } from "@/lib/freshness";
 import { availabilityAt } from "@/lib/lag-math";
 import type { FeedHealth, GeoEvent, RawItem, Snapshot } from "@/lib/types";
@@ -1168,8 +1169,20 @@ function maybeGuardDisk(now: number): void {
   guardDisk((process.env.DATUM_DIR ?? process.cwd()).trim() || process.cwd());
 }
 
+/** Rows without an answer that the lane in use may be asked about. */
 function waitingRows(state: Bag, now: number): number {
-  return state.deskOf.filter((event) => !state.triage?.holdOff(event.id, now)).length;
+  const cloud = triageMode(process.env) === "cloud";
+  return state.deskOf.filter((event) => !state.triage?.holdOff(event.id, now) && !(cloud && isPrivate(event))).length;
+}
+
+/** The gate is ten patterns; the desk holds thousands of rows and asks every few seconds. */
+const privateMemo = new WeakMap<GeoEvent, boolean>();
+function isPrivate(event: GeoEvent): boolean {
+  const known = privateMemo.get(event);
+  if (known !== undefined) return known;
+  const answer = holdsPrivateDetail(event.title ?? "", event.outlet);
+  privateMemo.set(event, answer);
+  return answer;
 }
 
 /** Is there any row a pass could ask a model about now? */

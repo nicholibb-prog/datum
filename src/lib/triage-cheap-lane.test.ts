@@ -302,6 +302,50 @@ describe("a lane that is down is loud and harmless", () => {
   });
 });
 
+describe("contact details never go to the cloud", () => {
+  const secret = [
+    { id: "r1", title: "story 1 aide called +1 555 010 9999 after the vote", outlet: "Reuters" },
+    { id: "r2", title: "story 2 write to jane.doe@example.org about it", outlet: "Reuters" },
+  ];
+  const mixed = [...secret, { id: "r3", title: "story 3 parliament votes", outlet: "Reuters" }];
+
+  function spy(f: Fake) {
+    const sent: string[] = [];
+    const doFetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      if (!/127\.0\.0\.1:11434/.test(String(input))) sent.push(String(init?.body ?? ""));
+      return f.doFetch(input, init);
+    }) as typeof fetch;
+    return { sent, doFetch };
+  }
+
+  it("holds them back, sends the rest, and does not count them as waiting", async () => {
+    const book = new TriageLedger(null);
+    const { sent, doFetch } = spy(net(() => "other"));
+    const run = await runTriageLane(mixed, { env: ENV, ledger: book, mem: OK_MEM, doFetch, budget: new BudgetGuard(null, 0.1) });
+    expect(sent).toHaveLength(1);
+    expect(sent.join()).toContain("parliament votes");
+    expect(sent.join()).not.toMatch(/555|jane\.doe/);
+    expect(run).toMatchObject({ cloudAnswered: 1, keptPrivate: 2, waiting: 0 });
+    // Not marked in any way: the local model may still sort them.
+    expect(book.get("r1")).toBeUndefined();
+  });
+
+  it("makes no cloud call at all when every row is private", async () => {
+    const { sent, doFetch } = spy(net(() => "other"));
+    const run = await runTriageLane(secret, { env: ENV, ledger: new TriageLedger(null), mem: OK_MEM, doFetch, budget: new BudgetGuard(null, 0.1) });
+    expect(sent).toHaveLength(0);
+    expect(run.cloud.calls).toBe(0);
+  });
+
+  it("lets the local model sort them, on this machine", async () => {
+    const f = net(() => "other");
+    const { sent, doFetch } = spy(f);
+    const run = await runTriageLane(mixed, { env: { ...ENV, TRIAGE_PRIMARY_LANE: "okkin" }, ledger: new TriageLedger(null), mem: OK_MEM, doFetch, budget: new BudgetGuard(null, 0.1) });
+    expect(sent).toHaveLength(0);
+    expect(run).toMatchObject({ sortedLocally: 3, keptPrivate: 0 });
+  });
+});
+
 describe("t2548 estimated DeepSeek spend", () => {
   it("is under $0.10 a day at the measured volume", () => {
     // 1,181 rows/hour, 10% escalate, Okkin 6/call, DeepSeek 25/call,

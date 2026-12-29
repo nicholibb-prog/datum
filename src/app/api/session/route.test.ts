@@ -1,6 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { POST } from "@/app/api/session/route";
 
 const TOKEN = "test-only-dash-token";
 const ORIGIN = "http://127.0.0.1:43123";
@@ -16,7 +15,12 @@ function unlock(body: unknown, headers: Record<string, string> = {}) {
 const previousToken = process.env.DASH_TOKEN;
 const previousSecret = process.env.SESSION_SECRET;
 
-beforeEach(() => {
+/** Each test gets a fresh module: the attempt counter is shared by all callers. */
+let POST: (typeof import("@/app/api/session/route"))["POST"];
+
+beforeEach(async () => {
+  vi.resetModules();
+  ({ POST } = await import("@/app/api/session/route"));
   process.env.DASH_TOKEN = TOKEN;
   // Keep the test off the real key file: loadSessionSecret() would otherwise
   // migrate the live key into ~/.local/state.
@@ -114,17 +118,22 @@ describe("POST /api/session (item 180/169/173)", () => {
     expect(response.headers.get("set-cookie") ?? "").toContain("datum_session=");
   });
 
-  it("caps total attempts even when the caller rotates x-forwarded-for", async () => {
-    // A fresh module gets fresh counters, so this does not disturb the tests
-    // above. Five a minute per key is pointless if the key is caller-supplied.
-    vi.resetModules();
-    const { POST: freshPost } = await import("@/app/api/session/route");
+  it("cannot be dodged by sending a new address with every attempt", async () => {
     const statuses: number[] = [];
-    for (let attempt = 0; attempt < 25; attempt += 1) {
-      const response = await freshPost(unlock({ token: "wrong" }, { "x-forwarded-for": `10.9.0.${attempt}` }));
+    for (let attempt = 0; attempt < 8; attempt += 1) {
+      const response = await POST(
+        unlock({ token: "wrong" }, { "x-forwarded-for": `10.9.0.${attempt}`, "x-real-ip": `10.8.0.${attempt}`, forwarded: `for=10.7.0.${attempt}` }),
+      );
       statuses.push(response.status);
     }
-    expect(statuses.slice(0, 20)).toEqual(Array.from({ length: 20 }, () => 401));
-    expect(statuses.slice(20)).toEqual(Array.from({ length: 5 }, () => 429));
+    expect(statuses).toEqual([401, 401, 401, 401, 401, 429, 429, 429]);
+    // Not even the right token gets through while it is closed.
+    expect((await POST(unlock({ token: TOKEN }))).status).toBe(429);
+  });
+
+  it("starts counting afresh after a correct token", async () => {
+    for (let attempt = 0; attempt < 4; attempt += 1) await POST(unlock({ token: "wrong" }));
+    expect((await POST(unlock({ token: TOKEN }))).status).toBe(200);
+    expect((await POST(unlock({ token: "wrong" }))).status).toBe(401);
   });
 });

@@ -7,42 +7,19 @@ import { loadSessionSecret, safeEqual, signSession } from "@/lib/session-cookie"
 const REJECTED = { error: "The token did not match." };
 
 /**
- * Item 169: five attempts a minute. A single local operator typing a token
- * needs one or two; a script guessing needs this to be pointless.
+ * Five attempts a minute for everyone together. The desk has one operator, who
+ * needs one or two; a script guessing gets nowhere. One shared bucket on
+ * purpose: a limit per caller has to trust an address the caller sends, and a
+ * script can send a new one every time.
  */
 const ATTEMPT_LIMIT = 5;
 const ATTEMPT_WINDOW_MS = 60_000;
-const attempts = new Map<string, number[]>();
+let attempts: number[] = [];
 
-/**
- * Item 169b: the per-key counter keys on a caller-supplied address, so rotating
- * `x-forwarded-for` would lift the ceiling entirely. A second, coarser budget
- * over the whole process keeps the promise in item 169 true: a script guessing
- * stays pointless, while one operator typing a token never sees it.
- */
-const GLOBAL_LIMIT = ATTEMPT_LIMIT * 4;
-let globalAttempts: number[] = [];
-
-function underGlobalLimit(now: number): boolean {
-  globalAttempts = globalAttempts.filter((at) => now - at < ATTEMPT_WINDOW_MS);
-  if (globalAttempts.length >= GLOBAL_LIMIT) return false;
-  globalAttempts.push(now);
-  return true;
-}
-
-function clientKey(request: Request): string {
-  const forwarded = (request.headers.get("x-forwarded-for") ?? "").split(",")[0]?.trim();
-  return forwarded || request.headers.get("x-real-ip") || "loopback";
-}
-
-function underLimit(key: string, now: number): boolean {
-  const recent = (attempts.get(key) ?? []).filter((at) => now - at < ATTEMPT_WINDOW_MS);
-  if (recent.length >= ATTEMPT_LIMIT) {
-    attempts.set(key, recent);
-    return false;
-  }
-  recent.push(now);
-  attempts.set(key, recent);
+function underLimit(now: number): boolean {
+  attempts = attempts.filter((at) => now - at < ATTEMPT_WINDOW_MS);
+  if (attempts.length >= ATTEMPT_LIMIT) return false;
+  attempts.push(now);
   return true;
 }
 
@@ -81,9 +58,7 @@ export async function POST(request: Request) {
   const configured = (process.env.DASH_TOKEN ?? "").trim();
   if (!configured) return NextResponse.json({ ok: true, mode: "local" });
   if (!originOk(request)) return NextResponse.json(REJECTED, { status: 401 });
-  const key = clientKey(request);
-  const now = Date.now();
-  if (!underLimit(key, now) || !underGlobalLimit(now)) {
+  if (!underLimit(Date.now())) {
     console.error(`datum unlock rejected: ${ATTEMPT_LIMIT} attempts in ${ATTEMPT_WINDOW_MS / 1000}s`);
     return NextResponse.json({ error: "Too many attempts. Wait a minute." }, { status: 429, headers: { "retry-after": "60" } });
   }
@@ -95,7 +70,7 @@ export async function POST(request: Request) {
   if (!safeEqual(given, configured)) {
     return NextResponse.json(REJECTED, { status: 401 });
   }
-  attempts.delete(key);
+  attempts = [];
   const host = (request.headers.get("host") ?? "").toLowerCase();
   const loopback = /^(127\.0\.0\.1|localhost|\[::1\])(:\d+)?$/.test(host);
   if (!loopback && !isHttps(request) && process.env.NODE_ENV === "production") {

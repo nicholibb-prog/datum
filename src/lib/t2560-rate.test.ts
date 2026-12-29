@@ -25,6 +25,7 @@ describe("B7/148 items per minute", () => {
       local: { ran: true, model: "okkin-lite:latest", calls: 1, failure: null },
       waiting: 784,
       deferred: 508,
+      keptPrivate: 0,
       answers: new Map(),
       mode: "cloud+okkin-fallback",
       tookMs: 9_000,
