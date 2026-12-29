@@ -90,8 +90,12 @@ Token-free probe:
 
 ## Consumers
 
-- `scripts/datum-alert.mjs` — sends `x-datum-token` from the environment when
-  set, so it keeps the detail on a token-protected desk.
+- The Jev Command Center reads `warm`, `ageMs`, `phase`, `stale` and `feedsFailed`
+  (`src/lib/jev-contract.test.ts` holds every field it uses).
+
+For "is it working?" use `/api/status` instead: green, amber or red with one plain
+sentence, decided in `src/lib/desk-status.ts`. `npm run watch` prints a line when
+that answer changes.
 
 ## By hand
 

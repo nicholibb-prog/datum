@@ -66,6 +66,10 @@ try {
   check("the item's page gives the model's reason", (await sentence.count()) === 1, (await sentence.count()) ? await sentence.first().textContent() : "not shown");
   await sorted.close();
 
+  // 1c. The one-line answer the alert script and the Jev Command Center read.
+  const light = await (await fetch(`${BASE}/api/status`)).json();
+  check("the status route answers with a light and a reason", ["green", "amber", "red"].includes(light.status) && light.reason.length > 10, `${light.status}: ${light.reason}`);
+
   // 2. Reload restores the same nest.
   await page.reload({ waitUntil: "load" });
   await page.waitForSelector(".card", { timeout: 30_000 });
