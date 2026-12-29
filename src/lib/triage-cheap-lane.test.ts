@@ -353,6 +353,16 @@ describe("a batch without a usable answer", () => {
     expect(run.waiting).toBeGreaterThan(90);
     expect(book.counts().exhausted).toBe(0);
   });
+
+  it("six passes of unreadable replies drop no headline: all are sorted once replies are good again", async () => {
+    const book = new TriageLedger(null);
+    const T = Date.UTC(2026, 11, 8, 12, 0);
+    const at = (now: number, f: ReturnType<typeof net>) => runTriageLane(rows(60), { env: { ...ENV, TRIAGE_OKKIN_FALLBACK: "off" }, ledger: book, mem: OK_MEM, doFetch: f.doFetch, budget: new BudgetGuard(null, 1), now });
+    for (let i = 0; i < 6; i += 1) await at(T + i * 3 * 3_600_000, net(() => "other", { stop: () => "odd" }));
+    const run = await at(T + 24 * 3_600_000, net(() => "other"));
+    expect(run.cloudAnswered).toBe(60);
+    expect(run.waiting).toBe(0);
+  });
 });
 
 describe("full batches and real cost", () => {

@@ -225,6 +225,8 @@ async function cloudLane(offered: LaneRow[], ctx: PassContext, flush: boolean): 
     if (flush || batch.length === size) queue.push(batch);
   }
   let splits = 0;
+  /** Headlines asked about alone without a readable answer. */
+  const odd: string[] = [];
   let stop = false;
   const work = async (): Promise<void> => {
     while (!stop && queue.length > 0 && Date.now() < ctx.deadline) {
@@ -271,7 +273,7 @@ async function cloudLane(offered: LaneRow[], ctx: PassContext, flush: boolean): 
         // Down to the one headline that causes it. A refusal will not change, so it
         // keeps its word-rule label for good; anything else counts one try.
         if (reply.why === "refusal") ledger.markRefused(batch[0]!.id, now);
-        else ledger.markFailed(batch[0]!.id, now);
+        else odd.push(batch[0]!.id);
         continue;
       }
       if (splits >= MAX_SPLITS) {
@@ -287,5 +289,7 @@ async function cloudLane(offered: LaneRow[], ctx: PassContext, flush: boolean): 
     }
   };
   await Promise.all(Array.from({ length: deepseekLaneConcurrency(env) }, work));
+  // When every reply is unreadable the lane is at fault, not these headlines.
+  if (result.cloud.failure?.kind !== "bad-reply") for (const id of odd) ledger.markFailed(id, now);
   result.cloud.spentTodayUsd = budget.snapshot(now).spentUsd;
 }

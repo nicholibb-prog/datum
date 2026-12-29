@@ -1,0 +1,7 @@
+// ds4 job config (Nick HARD t2344u/t2346u): everything allowed, no deny or ask entries, no prompt/step overrides.
+// The only rules are the 4 secret rules in ~/.config/opencode/AGENTS.md.
+{
+  "$schema": "https://opencode.ai/config.json",
+  "permission": { "edit": "allow", "bash": "allow", "webfetch": "allow", "external_directory": "allow", "doom_loop": "allow" },
+  "agent": { "build": { "permission": { "edit": "allow", "bash": "allow", "webfetch": "allow", "external_directory": "allow", "doom_loop": "allow" } } }
+}
