@@ -116,7 +116,7 @@ describe("dedupe", () => {
   });
 
   it("caps the rail at 100 and still puts must-see rows first", async () => {
-    // SPEC.md:18 has no per-outlet ceiling; the only cut is the 100-row volume
+    // SPEC.md has no per-outlet ceiling; the only cut is the 100-row volume
     // ceiling. The outlets below just keep the fixture readable.
     const outlets = [
       "BBC News", "The Guardian", "Euronews", "Al Jazeera", "France 24",
@@ -143,7 +143,7 @@ describe("dedupe", () => {
       }),
     );
     const events = (await assemble(raw, [], NOW)).filter((event) => event.layer === "political");
-    // SPEC.md:8,35: the rail is capped at 100 political rows after the window
+    // SPEC.md: the rail is capped at 100 political rows after the window
     // filter, must-see ahead of ordinary. The old "no per-day ceiling" reading
     // contradicted the spec.
     // t2397: the OFAC notice names no country and no desk, so the must-see rule

@@ -9,7 +9,7 @@ import { proxy } from "@/proxy";
  * are unit-tested; the wiring that actually answers 401 / redirects to
  * /unlock was never loaded. A regression here is an open desk.
  *
- * SPEC.md:53 -- `DASH_TOKEN`, when set, is required as an httpOnly cookie or
+ * SPEC.md -- `DASH_TOKEN`, when set, is required as an httpOnly cookie or
  * `x-datum-token`. Unset means local open access.
  */
 const TOKEN = "unit-test-dash-token";
@@ -44,7 +44,7 @@ afterEach(() => {
   else process.env.SESSION_SECRET = previous.secret;
 });
 
-describe("proxy auth gate (SPEC.md:53)", () => {
+describe("proxy auth gate (SPEC.md)", () => {
   it("answers 401 JSON for an /api path with no token and no cookie", () => {
     const response = proxy(request("/api/events"));
     expect(response.status).toBe(401);

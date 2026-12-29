@@ -108,7 +108,7 @@ describe("material rules", () => {
       buildDesk([raw], [], NOW, undefined, undefined, new Map([[eventId(canonicalUrl(raw.url) ?? raw.url), triage]]));
 
     // Material rule + a model "yes", but no official source, no second listed
-    // domain and no dataset alert: SPEC.md:26-35 says no seal. The verdict is
+    // domain and no dataset alert: SPEC.md says no seal. The verdict is
     // an overlay (classification/geo), not a gate.
     const verdictOnly = await withVerdict(
       item({ title, url: "https://www.bbc.co.uk/news/articles/triage-seal", triage }),

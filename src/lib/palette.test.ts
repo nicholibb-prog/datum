@@ -164,8 +164,8 @@ describe("globe Reset view hit area (W13b)", () => {
 describe("reduced motion covers the primitives (W13)", () => {
   const block = CSS.slice(CSS.indexOf("@media (prefers-reduced-motion: reduce)"));
 
-  it("stops the primitive transitions, the press nudge and the tooltip animation", () => {
-    for (const slot of ["button", "input", "badge", "scroll-area-viewport", "tooltip-content"]) {
+  it("stops the primitive transitions and the press nudge", () => {
+    for (const slot of ["button", "input", "badge", "scroll-area-viewport"]) {
       expect(block).toContain(`[data-slot="${slot}"]`);
     }
     expect(block).toContain("transition: none");

@@ -3,11 +3,11 @@ import { describe, expect, it } from "vitest";
 import { formatStamp, viewerZone } from "@/lib/format";
 
 /**
- * SPEC.md:12 -- "Times show UTC and the viewer's zone, each labeled."
+ * SPEC.md -- "Times show UTC and the viewer's zone, each labeled."
  * `format.ts` was never loaded by any test (G02 gap 5), so every clock and
  * card stamp on the rail was unverified.
  */
-describe("formatStamp (SPEC.md:12)", () => {
+describe("formatStamp (SPEC.md)", () => {
   it("labels the UTC leg and keeps the instant exact", () => {
     const stamp = formatStamp("2026-11-26T20:00:00Z", "America/Denver");
     expect(stamp.utc).toContain("20:00");

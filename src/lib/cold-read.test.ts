@@ -35,7 +35,7 @@ afterEach(() => {
   else process.env.DATUM_SEED = previousSeed;
 });
 
-describe("readSnapshot cold shape (SPEC.md:58)", () => {
+describe("readSnapshot cold shape (SPEC.md)", () => {
   it("a cold read returns a complete Snapshot, not a bare freshness stamp", async () => {
     const snap = await readSnapshot();
     expect(Array.isArray(snap.events)).toBe(true);

@@ -9,11 +9,11 @@ import type { RawItem, Triage } from "@/lib/types";
 
 /**
  * SPEC invariants that no single module owns (G02 section 8 item 5):
- *   - rail volume is bounded (SPEC.md:8,35): 100 items, with no per-outlet
- *     ceiling (SPEC.md:18);
- *   - the rail window is 24h, must-see 36h, depth 7 days (SPEC.md:8);
- *   - a triage verdict alone never creates a must-see seal (SPEC.md:24-26);
- *   - `/api/events` reaches no model module (SPEC.md:30,36).
+ *   - rail volume is bounded (SPEC.md): 100 items, with no per-outlet
+ *     ceiling (SPEC.md);
+ *   - the rail window is 24h, must-see 36h, depth 7 days (SPEC.md);
+ *   - a triage verdict alone never creates a must-see seal (SPEC.md);
+ *   - `/api/events` reaches no model module (SPEC.md).
  */
 const NOW = Date.parse("2026-11-26T22:00:00.000Z");
 const MINUTE = 60 * 1000;
@@ -61,7 +61,7 @@ beforeEach(() => {
   resetPermanent();
 });
 
-describe("rail volume (SPEC.md:8,35)", () => {
+describe("rail volume (SPEC.md)", () => {
   it("keeps at most 100 political items after the window filter", async () => {
     const desk = await buildDesk(ordinary(101, "cap"), [], NOW);
     expect(political(desk.rail)).toHaveLength(100);
@@ -69,7 +69,7 @@ describe("rail volume (SPEC.md:8,35)", () => {
     expect(desk.rail.some((event) => event.title.includes("cap-101"))).toBe(false);
   });
 
-  it("keeps every row from one listed outlet (SPEC.md:18, no outlet cap)", async () => {
+  it("keeps every row from one listed outlet (SPEC.md, no outlet cap)", async () => {
     const raw = Array.from({ length: 9 }, (_, index) =>
       row({
         title: `Kyiv reports Russian shelling at outlet site ${index + 1}`,
@@ -86,7 +86,7 @@ describe("rail volume (SPEC.md:8,35)", () => {
   });
 });
 
-describe("rolling windows (SPEC.md:8)", () => {
+describe("rolling windows (SPEC.md)", () => {
   it("rails the last 24h, keeps depth to 7 days, and drops an older row", async () => {
     const fresh = row({
       title: "Kyiv reports Russian shelling at grid site fresh",
@@ -132,7 +132,7 @@ describe("rolling windows (SPEC.md:8)", () => {
   });
 });
 
-describe("seal gate (SPEC.md:24-26)", () => {
+describe("seal gate (SPEC.md)", () => {
   it("a classified triage 'yes' alone does not seal an item with no material rule", async () => {
     const item = row({
       title: "The committee published its annual report on procurement",
@@ -158,7 +158,7 @@ describe("seal gate (SPEC.md:24-26)", () => {
   });
 });
 
-describe("events path (SPEC.md:30,36)", () => {
+describe("events path (SPEC.md)", () => {
   it("the /api/events route imports no model or triage module", () => {
     const source = readFileSync(new URL("../app/api/events/route.ts", import.meta.url), "utf8");
     expect(source).toMatch(/readSnapshot/);

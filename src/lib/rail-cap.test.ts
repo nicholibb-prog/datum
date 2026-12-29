@@ -26,7 +26,7 @@ function row(overrides: Partial<RawItem> & Pick<RawItem, "title" | "url">): RawI
 }
 
 /**
- * Distinct outlets for the long tail. SPEC.md:18 has no per-outlet ceiling, so
+ * Distinct outlets for the long tail. SPEC.md has no per-outlet ceiling, so
  * the 100-cap fixtures spread their rows across outlets only to keep the
  * fixtures readable; the volume ceiling is the only cut under test.
  */
@@ -96,7 +96,7 @@ function quake(index: number): RawItem {
 const political = (events: Awaited<ReturnType<typeof assemble>>) =>
   events.filter((event) => event.layer === "political");
 
-describe("rail cap (SPEC.md:8,35)", () => {
+describe("rail cap (SPEC.md)", () => {
   it("caps the political rail at 100 after the window filter", async () => {
     resetPermanent();
     const events = political(await assemble(ordinary(101), [], NOW));

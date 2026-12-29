@@ -888,10 +888,10 @@ export async function snapshot(now = Date.now()): Promise<Snapshot> {
   const tBuild = Date.now();
   const built = await buildDesk(raw, state.pins, now, state.seen, undefined, { get: (id) => state.triage?.verdict(id) }, yieldToLoop);
   if (process.env.DATUM_TIMING) console.error(`    snapshot buildDesk ${Date.now() - tBuild}ms rows=${raw.length}`);
-  // SPEC.md:8,35: buildDesk already capped the political rail at 100 after the
+  // SPEC.md: buildDesk already capped the political rail at 100 after the
   // window filter, must-see ahead of ordinary. Take that list as-is: re-slicing
   // or re-sorting here would split the ceiling from the ledger's rail split.
-  // There is no per-outlet cap (SPEC.md:18), so a prolific outlet keeps every
+  // There is no per-outlet cap (SPEC.md), so a prolific outlet keeps every
   // row inside the 100-row volume ceiling; nothing is hidden by class.
   const events = built.rail;
   const depth = built.depth;

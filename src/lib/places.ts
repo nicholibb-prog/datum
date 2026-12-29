@@ -5,7 +5,7 @@ export interface Mention {
 }
 
 /**
- * SPEC.md:22 — disputed names are not assigned to one country's polygon by
+ * SPEC.md — disputed names are not assigned to one country's polygon by
  * themselves. These spans are claimed before the country matchers run, so a
  * headline that only says "South China Sea" names no country (the "china"
  * inside it is swallowed), while "China claims the South China Sea" still

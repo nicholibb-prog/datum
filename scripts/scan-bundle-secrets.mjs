@@ -50,7 +50,7 @@ function main() {
     if (!statSync(root).isDirectory()) throw new Error("not a directory");
     files = walk(root);
   } catch {
-    console.error(`scan-bundle-secrets: ${root} not found — run the build first`);
+    console.error(`scan-bundle-secrets: ${root} not found. Run the build first`);
     process.exit(2);
   }
 

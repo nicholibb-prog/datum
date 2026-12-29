@@ -46,7 +46,7 @@ describe("claim: focus returns to the opener (R02-2 / R03-2)", () => {
     await waitFor(() => expect(shell.contains(document.activeElement)).toBe(true));
 
     // The card opens the whole stack (record -> country -> region); Close shell
-    // steps out one level per press (SPEC.md:12), so it takes three.
+    // steps out one level per press (SPEC.md), so it takes three.
     for (let level = 0; level < 3; level += 1) {
       await user.click(within(dialog()).getByRole("button", { name: "Close shell" }));
     }

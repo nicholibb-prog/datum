@@ -101,7 +101,7 @@ const snapshot = {
   summaries: {},
 } as unknown as Snapshot;
 
-describe("no verdict language on any surface (SPEC.md:3,18,19)", () => {
+describe("no verdict language on any surface (SPEC.md)", () => {
   const forbidden = [
     /\bconfirmed\b/i,
     /\bconfirms\b/i,
@@ -181,7 +181,7 @@ describe("no verdict language on any surface (SPEC.md:3,18,19)", () => {
   });
 });
 
-describe("no outlet ranking or per-outlet cap (SPEC.md:18)", () => {
+describe("no outlet ranking or per-outlet cap (SPEC.md)", () => {
   beforeEach(() => resetPermanent());
 
   it("prints the same structural label for every outlet class", () => {
@@ -223,7 +223,7 @@ describe("no outlet ranking or per-outlet cap (SPEC.md:18)", () => {
   });
 });
 
-describe("seal gate: official, two listed domains, or dataset only (SPEC.md:26)", () => {
+describe("seal gate: official, two listed domains, or dataset only (SPEC.md)", () => {
   beforeEach(() => resetPermanent());
 
   const title = "Russian bombing kills 26 people in Ukraine, Kyiv says";
@@ -292,7 +292,7 @@ describe("seal gate: official, two listed domains, or dataset only (SPEC.md:26)"
   });
 });
 
-describe("must-see 36 h keep vs the 24 h rail (SPEC.md:8)", () => {
+describe("must-see 36 h keep vs the 24 h rail (SPEC.md)", () => {
   beforeEach(() => resetPermanent());
 
   function pair(title: string, tag: string, seenAt: string): RawItem[] {
@@ -321,7 +321,7 @@ describe("must-see 36 h keep vs the 24 h rail (SPEC.md:8)", () => {
   });
 });
 
-describe("stores only title, link, and time (SPEC.md:16,17)", () => {
+describe("stores only title, link, and time (SPEC.md)", () => {
   beforeEach(() => resetPermanent());
 
   it("drops feed descriptions and article bodies and leaves the headline byte-identical", async () => {
@@ -341,7 +341,7 @@ describe("stores only title, link, and time (SPEC.md:16,17)", () => {
   });
 });
 
-describe("Kushner desk stays on the public record (SPEC.md:21)", () => {
+describe("Kushner desk stays on the public record (SPEC.md)", () => {
   it("matches the public role and refuses family, addresses, and private life", () => {
     expect(matchDesks("Jared Kushner, envoy, discusses the Abraham Accords")).toContain("kushner_public");
     expect(matchDesks("Jared Kushner and Affinity Partners brief ministers")).toContain("kushner_public");
@@ -350,7 +350,7 @@ describe("Kushner desk stays on the public record (SPEC.md:21)", () => {
   });
 });
 
-describe("security headers and external links (SPEC.md:50,51)", () => {
+describe("security headers and external links (SPEC.md)", () => {
   it("ships the four headers and only http(s) links with noopener noreferrer", () => {
     // SPEC:50 says the headers live in next.config.ts. They are built by
     // securityHeaders() and attached there, so assert the shipped header set
@@ -410,7 +410,7 @@ describe("run and port promises (README:14,23)", () => {
   });
 });
 
-describe("globe is a Natural Earth WGS84 sphere, not a tile map (SPEC.md:7)", () => {
+describe("globe is a Natural Earth WGS84 sphere, not a tile map (SPEC.md)", () => {
   it("loads countries-110m through react-globe.gl and draws no tile layer", () => {
     const countries = readFileSync(new URL("./countries.ts", import.meta.url), "utf8");
     const view = readFileSync(new URL("../components/globe-view.tsx", import.meta.url), "utf8");

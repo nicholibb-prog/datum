@@ -22,7 +22,7 @@ describe("the CSP policy is the one the proxy sends (item 172)", () => {
   });
 });
 
-describe("GDELT tone and Goldstein fields are not inputs (SPEC.md:18,26)", () => {
+describe("GDELT tone and Goldstein fields are not inputs (SPEC.md)", () => {
   it("never reads NumSources, AvgTone, or GoldsteinScale on the rail or seal path", () => {
     const assemble = readFileSync(new URL("./assemble.ts", import.meta.url), "utf8");
     const mustSee = readFileSync(new URL("./must-see.ts", import.meta.url), "utf8");

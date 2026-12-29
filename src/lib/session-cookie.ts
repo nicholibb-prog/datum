@@ -144,7 +144,7 @@ export function credentialsAccepted(input: {
   now?: number;
 }): boolean {
   const token = (input.dashToken ?? "").trim();
-  // No DASH_TOKEN configured is the documented local open desk (SPEC.md:53).
+  // No DASH_TOKEN configured is the documented local open desk (SPEC.md).
   if (!token) return true;
   const header = input.header;
   const headerPresent = header !== undefined && header !== "";

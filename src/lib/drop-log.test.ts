@@ -23,7 +23,7 @@ function row(partial: Partial<RawItem> & Pick<RawItem, "title" | "url">): RawIte
   };
 }
 
-/** Distinct outlets for the long tail (SPEC.md:18 has no per-outlet ceiling). */
+/** Distinct outlets for the long tail (SPEC.md has no per-outlet ceiling). */
 const GRID_OUTLETS = [
   "BBC News", "The Guardian", "Euronews", "Al Jazeera", "France 24",
   "Deutsche Welle", "NPR", "The Japan Times", "The Moscow Times", "TASS",
@@ -101,7 +101,7 @@ describe("drop ledger: ingest = shown + duplicate + rejected(reason)", () => {
     const rejected = desk.ledger.records.filter((entry) => entry.detail === "rejected");
     expect(rejected.map((entry) => entry.title).sort()).toEqual(["Sourdough bread recipe that never fails", "Sri Lanka cricket team wins the Asia Cup final"]);
     expect(rejected.every((entry) => entry.reason === "not_geopolitical")).toBe(true);
-    // SPEC.md:8,35: the desk still accounts for every shown row, but the rail
+    // SPEC.md: the desk still accounts for every shown row, but the rail
     // is capped at 100 political rows; the rest stay in the depth shells.
     expect(desk.ledger.shown).toBe(raw.length - desk.ledger.duplicates - desk.ledger.rejected);
     const railPolitical = desk.rail.filter((event) => event.layer === "political");

@@ -9,9 +9,9 @@ import { FEEDS } from "@/lib/feeds";
 
 /**
  * G02 gap 1: `/api/events` and `readSnapshot` had zero executions. This is the
- * dashboard's poll target (SPEC.md:32): a projected snapshot, `no-store`, an
+ * dashboard's poll target (SPEC.md): a projected snapshot, `no-store`, an
  * ETag from the content revision, and `stale: true` only when nothing
- * answered (SPEC.md:58).
+ * answered (SPEC.md).
  */
 const previousSeed = process.env.DATUM_SEED;
 
@@ -53,7 +53,7 @@ function poll(headers: Record<string, string> = {}): Request {
   return new Request("http://127.0.0.1:43123/api/events", { headers });
 }
 
-describe("GET /api/events (SPEC.md:32,58)", () => {
+describe("GET /api/events (SPEC.md)", () => {
   it("returns the projected snapshot with no-store and a content revision", async () => {
     await settledDesk();
     const response = await GET(poll());
@@ -112,7 +112,7 @@ describe("GET /api/events (SPEC.md:32,58)", () => {
   });
 });
 
-describe("readSnapshot stale/partial semantics (SPEC.md:58)", () => {
+describe("readSnapshot stale/partial semantics (SPEC.md)", () => {
   it("is stale only when nothing answered, and says which feeds are pending", async () => {
     const now = Date.now();
     const cold = await snapshot(now);

@@ -50,7 +50,7 @@ const TITLE_WINDOW = 36 * 60 * 60 * 1000;
 const CLUSTER_WINDOW = 12 * 60 * 60 * 1000;
 const MUST_KEEP = 36 * 60 * 60 * 1000;
 /**
- * SPEC.md:8,35: "a side rail of up to 100 political items" and "cap after the
+ * SPEC.md: "a side rail of up to 100 political items" and "cap after the
  * window filter ... must-see cards are kept ahead of ordinary ones". One
  * ceiling for the political rail; physical rows are a separate section.
  */
@@ -623,7 +623,7 @@ async function locate(raw: RawItem[], pins: PlacePin[], tick?: Tick): Promise<Pe
     // Outlet badges (two outlets carrying the same notice, or an official
     // source) only count on a row that also names a place or a desk.
     const corroborated = corroboration === "multi" && placeOrDesk;
-    // SPEC.md:26-35: a seal needs the material rule plus one of official /
+    // SPEC.md: a seal needs the material rule plus one of official /
     // two listed domains / dataset alert. A triage verdict is an overlay that
     // annotates the row (and can anchor the depth shell); it never seals one
     // on its own, however confident the model is.
@@ -787,7 +787,7 @@ export interface Desk {
   /** Every run-of-show event (rail plus physical), before the depth window and
    * before the 100-row rail cap, so a capped row still gets its triage call. */
   deskOf: GeoEvent[];
-  /** The ledger plus SPEC.md:8,35's rail split (kept vs held by the cap). */
+  /** The ledger plus SPEC.md's rail split (kept vs held by the cap). */
   ledger: DropLedger & { rail: RailCapInfo };
 }
 
@@ -843,10 +843,10 @@ export async function buildDesk(
     const rest = list.filter((event) => !event.mustSee).sort(byTime);
     return [...must, ...rest];
   };
-  // SPEC.md:8,35: the rail holds up to 100 political rows, capped AFTER the
+  // SPEC.md: the rail holds up to 100 political rows, capped AFTER the
   // window filter above. The cap is volume, not importance: must-see rows are
   // ordered ahead of ordinary ones so a seal is never cut for a routine row.
-  // SPEC.md:18: no listed source is hidden and no outlet is ranked or capped;
+  // SPEC.md: no listed source is hidden and no outlet is ranked or capped;
   // a prolific wire keeps every row inside the 100-row volume ceiling. Physical
   // rows (quakes, storms) have their own section and no part in that ceiling.
   // `deskOf` stays uncapped: a row held by the volume cap is still in the depth

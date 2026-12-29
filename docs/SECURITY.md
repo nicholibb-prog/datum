@@ -7,7 +7,7 @@ One page for the reviewer: what is open, why, and what pins it.
 `DASH_TOKEN` set means every page and every `/api/*` route needs either
 `x-datum-token: <token>` or a signed `datum_session` cookie minted by
 `/api/session`. `DASH_TOKEN` unset means the documented local open desk
-(`SPEC.md:53`).
+(SPEC.md, Security).
 
 Fail-closed rules (`src/lib/session-cookie.ts: credentialsAccepted`):
 
@@ -64,7 +64,7 @@ the nonce). Styles keep `'unsafe-inline'` because React writes `style`
 attributes and an attribute cannot carry a nonce; scripts do not.
 
 Dev relaxes `script-src` (`'unsafe-eval'`, `'unsafe-inline'`) and
-`frame-ancestors *` for the Cursor preview iframe, and omits `X-Frame-Options`
+`frame-ancestors *` so an editor can preview the page, and omits `X-Frame-Options`
 for the same reason. Production is the boundary.
 
 ## Tests that pin all of this

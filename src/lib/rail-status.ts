@@ -90,10 +90,10 @@ export function failureLine(failed: FeedFailure[]): string | null {
 }
 
 /**
- * SPEC.md:8,35: political rows kept on the rail vs held back by the 100-item
+ * SPEC.md: political rows kept on the rail vs held back by the 100-item
  * ceiling. `shown` in the ledger counts the desk (rail + depth), so without
  * this split a capped rail would look like it was showing every row. There is
- * no per-outlet ceiling (SPEC.md:18); the only ceiling is volume.
+ * no per-outlet ceiling (SPEC.md); the only ceiling is volume.
  */
 export interface RailCapInfo {
   cap: number;
@@ -115,7 +115,7 @@ export function ledgerLine(input: {
   rejected: number;
   reconciled: boolean;
   byReason?: Record<string, number>;
-  /** Present when the build applied the rail cap (SPEC.md:8,35). */
+  /** Present when the build applied the rail cap (SPEC.md). */
   rail?: RailCapInfo;
 }): string {
   if (input.ingested === 0) return "No item has arrived yet.";

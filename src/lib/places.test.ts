@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 import { mentionCountries } from "@/lib/places";
 
 /**
- * SPEC.md:22 — "Disputed names (Kashmir, South China Sea, Jerusalem) are not
+ * SPEC.md — "Disputed names (Kashmir, South China Sea, Jerusalem) are not
  * assigned to one country's polygon by themselves." A headline that only
  * carries the disputed name must therefore produce no country highlight; a
  * headline that also names a country still highlights that country.

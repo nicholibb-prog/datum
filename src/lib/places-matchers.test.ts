@@ -5,7 +5,7 @@ import { DISPUTED, mentionCountries } from "@/lib/places";
 /**
  * T04 (mutation gap): `places.test.ts` proved the disputed-name rule and the
  * longest-match rule for a handful of countries. The MATCHERS table itself --
- * the name -> ISO3 pairs that are SPEC.md:22's only source of a country
+ * the name -> ISO3 pairs that are SPEC.md's only source of a country
  * highlight -- was untested, so any entry could be blanked without a red test
  * (214 surviving mutants on the table alone). This pins the table: every name
  * below must yield its country.
@@ -134,7 +134,7 @@ describe("every country matcher resolves to its ISO3", () => {
  * assign a country. It had no per-row test, so a changed phrase in it survived
  * mutation testing. Each phrase is named here as a headline writes it.
  */
-describe("disputed names (SPEC.md:22)", () => {
+describe("disputed names (SPEC.md)", () => {
   const PHRASES = ["South China Sea", "East China Sea", "Kashmir", "Jerusalem"];
   it("every disputed phrase is covered by the table and yields no country", () => {
     const failures: string[] = [];
