@@ -434,6 +434,33 @@
   color: #c6a15b;
 }
 
+.wire-grid {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 14rem), 1fr));
+  grid-auto-rows: 1fr;
+  gap: 0.4rem;
+}
+
+.wire-slot {
+  padding: 0.55rem 0.7rem;
+  border-radius: 0.9rem;
+  border: 1px solid rgba(198, 161, 91, 0.4);
+  overflow-wrap: anywhere;
+}
+
+.wire-slot[data-silent] { border-style: dashed; }
+.wire-slot[data-silent], .wire-when { color: #c9bfb2; }
+.wire-when { font-size: 0.85rem; }
+.wire-name, .wire-dispute { font-weight: 600; }
+
+/* One column on a phone: equal heights would only stretch the silent slots. */
+@media (max-width: 640px) {
+  .wire-grid { grid-auto-rows: auto; }
+}
+
 .sources {
   margin: 0.5rem 0 1rem;
 }

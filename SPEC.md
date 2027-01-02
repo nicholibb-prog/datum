@@ -17,6 +17,7 @@ A personal geopolitical desk. One Next.js app. No database, no account system, a
 - Do not rewrite or translate headlines.
 - Do not score tone, Goldstein, trust, or politics. A model label (see Sorting by model) is not a score, and it names who gave it. Do not color an outlet by class. Do not sort state outlets last. Do not hide any listed source.
 - Corroboration copy is “Reported by N outlets” or “Single listed source”. Never “confirmed”.
+- Wires side by side shows the same nine wires for every story, in alphabetical order, each with its own headline or “Silent”. “Disputed” appears only when one wire’s headline denies the very act another wire’s headline reports (`src/lib/wire-board.ts`), and it says who carries which, not who is right. In doubt it says nothing.
 - A country highlight means the title named that country. A dot means a city-level GDELT match whose place token is in the title, or a dataset coordinate. A missing dot is a valid result.
 - The Kushner desk is the public name plus Abraham Accords, Affinity Partners, envoy, or the diplomatic terms in `src/lib/desks.ts`. No family, no addresses, no private life.
 - Disputed names (Kashmir, South China Sea, Jerusalem) are not assigned to one country’s polygon by themselves.

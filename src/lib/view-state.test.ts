@@ -56,6 +56,7 @@ describe("nest stack in the hash (item 102)", () => {
     { kind: "region" as const, region: "Africa", focusIso: "MLI" },
     { kind: "country" as const, region: "Africa", iso3: "MLI", name: "Mali" },
     { kind: "event" as const, id: "e1" },
+    { kind: "wires" as const, id: "e1" },
   ];
 
   it("round-trips a stack through the hash", () => {

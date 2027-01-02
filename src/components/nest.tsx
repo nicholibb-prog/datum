@@ -12,6 +12,7 @@ import { regionOf } from "@/lib/regions";
 import { sealFacts } from "@/lib/must-see";
 import { canonicalUrl, listedDomain } from "@/lib/url";
 import { verdictSentence } from "@/lib/verdict-label";
+import { disputeLine, WIRES, wireBoard } from "@/lib/wire-board";
 import { CLASS_DEFINITION, CLASS_LABEL, type GeoEvent } from "@/lib/types";
 import { Button } from "@/components/ui/button";
 
@@ -20,7 +21,8 @@ export type Shell =
   | { kind: "country"; region: string; iso3: string; name: string }
   | { kind: "event"; id: string }
   | { kind: "depth"; id: string }
-  | { kind: "sources"; id: string };
+  | { kind: "sources"; id: string }
+  | { kind: "wires"; id: string };
 
 interface NestProps {
   stack: Shell[];
@@ -336,6 +338,37 @@ function ShellBody({
     );
   }
 
+  const board = event.layer === "political" ? wireBoard(event, [...events, ...depth]) : null;
+  if (shell.kind === "wires" && board) {
+    const dispute = disputeLine(board);
+    return (
+      <>
+        <h2 className="doll-title">Wires side by side</h2>
+        {dispute ? <p className="wire-dispute">{dispute}</p> : null}
+        <p className="doll-copy">
+          The same {WIRES.length} wires for every story, in alphabetical order. Silent means Datum found no matching headline there.
+        </p>
+        <ul className="wire-grid">
+          {board.slots.map((slot) => (
+            <li key={slot.outlet} className="wire-slot" data-silent={slot.lines.length === 0 ? "1" : undefined}>
+              <p className="wire-name">{slot.outlet}</p>
+              {slot.lines.length === 0 ? <p>Silent</p> : null}
+              {slot.lines.map((line) => (
+                <div key={line.title}>
+                  <p dir="auto">{line.title}</p>
+                  <p className="wire-when">
+                    {line.denies ? "Denial · " : ""}
+                    {formatStamp(line.seenAt, zone).utc}
+                  </p>
+                </div>
+              ))}
+            </li>
+          ))}
+        </ul>
+      </>
+    );
+  }
+
   return (
     <>
       <h2 className="doll-title">{event.title}</h2>
@@ -345,6 +378,7 @@ function ShellBody({
         {event.outlet} · {CLASS_LABEL[event.outletClass]} · {CLASS_DEFINITION[event.outletClass]}
       </p>
       <p className="doll-copy">{reportedByLabel(event.sources)}.</p>
+      {board?.disputed ? <p className="wire-dispute">{disputeLine(board)}</p> : null}
       <p className="doll-copy">
         {sealFacts({
           reasons: event.mustSeeReasons,
@@ -365,6 +399,11 @@ function ShellBody({
       {event.themes.length > 0 || event.countryIso3 || event.mentionedIso3.length > 0 || event.officialAnchor ? (
         <Button type="button" variant="outline" className="min-h-11" onClick={() => onPush({ kind: "depth", id: event.id })}>
           7-day depth
+        </Button>
+      ) : null}
+      {board ? (
+        <Button type="button" variant="outline" className="min-h-11" onClick={() => onPush({ kind: "wires", id: event.id })}>
+          Wires side by side ({board.carrying} of {WIRES.length})
         </Button>
       ) : null}
       <SummaryButton title={event.title} />

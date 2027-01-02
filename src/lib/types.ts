@@ -31,6 +31,8 @@ export interface Triage {
 
 export interface EventSource {
   outlet: string;
+  /** This outlet's own headline, when it differs from the title of the row. */
+  title?: string;
   url: string;
   seenAt: string;
   outletClass: OutletClass;

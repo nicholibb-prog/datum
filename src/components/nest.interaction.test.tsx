@@ -275,6 +275,44 @@ describe("nested country level and depth cap", () => {
   });
 });
 
+describe("wires side by side", () => {
+  it("opens from the record with nine equal slots, and calls a story disputed only when a wire denies it", async () => {
+    const base = await seedSnapshot();
+    const target = base.events.find((event) => KHARKIV.test(event.title))!;
+    const denial: GeoEvent = {
+      ...target,
+      id: "denial",
+      title: "Russia denies bombing Kharkiv",
+      outlet: "TASS",
+      url: "https://tass.com/denial",
+      sources: [{ outlet: "TASS", url: "https://tass.com/denial", seenAt: target.seenAt, outletClass: "state_outlet" }],
+    };
+    const events = [...base.events, denial];
+    stubFetch();
+    const { user } = await mountDashboard({ events, depth: events, deskOf: events });
+    const shell = await openCard(user, KHARKIV);
+    const sentence = "Disputed: TASS carries a denial of what BBC News reports.";
+    expect(within(shell).getByText(sentence)).toBeTruthy();
+
+    await user.click(within(shell).getByRole("button", { name: "Wires side by side (1 of 9)" }));
+
+    expect(within(shell).getByText(sentence)).toBeTruthy();
+    const slots = within(shell).getAllByRole("listitem").map((slot) => slot.textContent ?? "");
+    expect(slots).toHaveLength(9);
+    expect(slots.filter((slot) => slot.endsWith("Silent"))).toHaveLength(7);
+    expect(slots.find((slot) => slot.startsWith("TASS"))).toMatch(/Russia denies bombing Kharkiv.*Denial/);
+    expect(slots.find((slot) => slot.startsWith("BBC News"))).not.toContain("Denial");
+  });
+
+  it("says nothing about a dispute when no wire denies the story", async () => {
+    stubFetch();
+    const { user } = await mountDashboard({});
+    const shell = await openCard(user, KHARKIV);
+    await user.click(within(shell).getByRole("button", { name: "Wires side by side (1 of 9)" }));
+    expect(within(shell).queryByText(/Disputed/)).toBeNull();
+  });
+});
+
 describe("source links", () => {
   it("renders only http(s) sources as links and a javascript: source as text", async () => {
     const base = await seedSnapshot();

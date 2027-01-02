@@ -3,8 +3,8 @@
  *
  *   node e2e/axe.mjs [base-url]
  *
- * 8 states x 3 widths (375, 768, 1440) with the WCAG 2.2 AA rule tags. The
- * default state shows the globe; the other seven show the no-WebGL desk.
+ * 9 states x 3 widths (375, 768, 1440) with the WCAG 2.2 AA rule tags. The
+ * default state shows the globe; the other eight show the no-WebGL desk.
  * Writes e2e/artifacts/axe.json, prints one summary line, and exits 1 when any
  * serious or critical violation is present. The server must already be up.
  */
@@ -90,6 +90,18 @@ const STATES = [
       await page.waitForFunction(() => document.querySelectorAll("section.doll").length === 2, null, {
         timeout: 15_000,
       });
+      await page.waitForTimeout(SETTLE_MS);
+    },
+  },
+  {
+    id: "wires",
+    label: "wires side by side",
+    async setup(page) {
+      await page.goto(`${BASE}/`, { waitUntil: "load" });
+      await ready(page);
+      await page.locator(".card", { hasText: "Black Sea" }).click();
+      await page.getByRole("button", { name: /^Wires side by side/ }).click();
+      await page.waitForFunction(() => document.querySelectorAll(".wire-slot").length === 9, null, { timeout: 15_000 });
       await page.waitForTimeout(SETTLE_MS);
     },
   },
@@ -260,7 +272,7 @@ try {
     if (id === "forced-colors") {
       // Scoped false-positive: in forced-colors the browser substitutes the
       // system palette and ignores the author colors axe still reads. The
-      // main 24 scans keep color-contrast enabled; R06 owns the real contrast
+      // main 27 scans keep color-contrast enabled; R06 owns the real contrast
       // measurement on composited pixels.
       builder.disableRules(["color-contrast"]);
     }

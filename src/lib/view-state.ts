@@ -12,7 +12,8 @@ export type ViewShell =
   | { kind: "country"; region: string; iso3: string; name: string }
   | { kind: "event"; id: string }
   | { kind: "depth"; id: string }
-  | { kind: "sources"; id: string };
+  | { kind: "sources"; id: string }
+  | { kind: "wires"; id: string };
 
 export interface ViewState {
   desk: string;
@@ -121,7 +122,8 @@ function shellOf(value: unknown): ViewShell | null {
     }
     case "event":
     case "depth":
-    case "sources": {
+    case "sources":
+    case "wires": {
       const id = text("id");
       return id ? { kind: shell.kind, id } : null;
     }
@@ -148,13 +150,13 @@ export function parseStackHash(hash: string, known: Set<string>, max = 6): ViewS
   for (const raw of parsed.slice(0, max)) {
     const shell = shellOf(raw);
     if (!shell) return [];
-    if ((shell.kind === "event" || shell.kind === "depth" || shell.kind === "sources") && !known.has(shell.id)) {
+    if ((shell.kind === "event" || shell.kind === "depth" || shell.kind === "sources" || shell.kind === "wires") && !known.has(shell.id)) {
       // Behind a dead id the rest of the stack has nothing to sit on.
       break;
     }
     stack.push(shell);
   }
   // A record shell cannot be the bottom of the stack; drop a leading orphan.
-  while (stack.length > 0 && (stack[0].kind === "event" || stack[0].kind === "depth" || stack[0].kind === "sources")) stack.shift();
+  while (stack.length > 0 && (stack[0].kind === "event" || stack[0].kind === "depth" || stack[0].kind === "sources" || stack[0].kind === "wires")) stack.shift();
   return stack;
 }

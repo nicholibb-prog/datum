@@ -21,7 +21,7 @@ installs it once. To use another Chrome or Chromium, set `DATUM_CHROMIUM` to its
 | `visual` | nothing overflows sideways at 360, 375, 768 and 1440 px |
 | `contrast` | text and focus rings measured on real pixels, 4.5:1 and 3:1 |
 | `sr-order` | what a screen reader is told, once and in order |
-| `axe` | WCAG 2.2 AA rules over 8 states at 3 widths, 0 serious issues |
+| `axe` | WCAG 2.2 AA rules over 9 states at 3 widths, 0 serious issues |
 | `budget` | cold `/api/events`, a 100-row rail, first-load JavaScript, phone LCP |
 
 Logs and screenshots land in `e2e/artifacts/` (not committed).

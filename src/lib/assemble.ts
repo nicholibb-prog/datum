@@ -281,6 +281,7 @@ export async function prepareLedger(raw: RawItem[], tick?: Tick): Promise<Prepar
     indexedUrls.add(item.url ?? "");
     const source: EventSource = {
       outlet: item.outlet,
+      title,
       // Keep the raw URL so a same-URL duplicate is still visible as its own
       // row in the ledger; `canonical` is what the merge key uses.
       url: item.url,
@@ -597,7 +598,9 @@ async function locate(raw: RawItem[], pins: PlacePin[], tick?: Tick): Promise<Pe
     const sources: EventSource[] = [];
     for (const member of group) {
       for (const source of located[member]!.item.sources) {
-        if (!sources.some((have) => have.url === source.url && have.outlet === source.outlet)) sources.push(source);
+        if (sources.some((have) => have.url === source.url && have.outlet === source.outlet)) continue;
+        // Most rows have one source with the row's own title: say it once, not twice.
+        sources.push(source.title === row.item.title ? { ...source, title: undefined } : source);
       }
     }
     const domains = new Set<string>();
