@@ -12,7 +12,7 @@ import { regionOf } from "@/lib/regions";
 import { sealFacts } from "@/lib/must-see";
 import { canonicalUrl, listedDomain } from "@/lib/url";
 import { verdictSentence } from "@/lib/verdict-label";
-import { disputeLine, WIRES, wireBoard } from "@/lib/wire-board";
+import { WIRES, wireBoard } from "@/lib/wire-board";
 import { CLASS_DEFINITION, CLASS_LABEL, type GeoEvent } from "@/lib/types";
 import { Button } from "@/components/ui/button";
 
@@ -338,13 +338,11 @@ function ShellBody({
     );
   }
 
-  const board = event.layer === "political" ? wireBoard(event, [...events, ...depth]) : null;
+  const board = event.layer === "political" ? wireBoard(event) : null;
   if (shell.kind === "wires" && board) {
-    const dispute = disputeLine(board);
     return (
       <>
         <h2 className="doll-title">Wires side by side</h2>
-        {dispute ? <p className="wire-dispute">{dispute}</p> : null}
         <p className="doll-copy">
           The same {WIRES.length} wires for every story, in alphabetical order. Silent means Datum found no matching headline there.
         </p>
@@ -356,10 +354,7 @@ function ShellBody({
               {slot.lines.map((line) => (
                 <div key={line.title}>
                   <p dir="auto">{line.title}</p>
-                  <p className="wire-when">
-                    {line.denies ? "Denial · " : ""}
-                    {formatStamp(line.seenAt, zone).utc}
-                  </p>
+                  <p className="wire-when">{formatStamp(line.seenAt, zone).utc}</p>
                 </div>
               ))}
             </li>
@@ -378,7 +373,6 @@ function ShellBody({
         {event.outlet} · {CLASS_LABEL[event.outletClass]} · {CLASS_DEFINITION[event.outletClass]}
       </p>
       <p className="doll-copy">{reportedByLabel(event.sources)}.</p>
-      {board?.disputed ? <p className="wire-dispute">{disputeLine(board)}</p> : null}
       <p className="doll-copy">
         {sealFacts({
           reasons: event.mustSeeReasons,

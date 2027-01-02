@@ -454,7 +454,7 @@
 .wire-slot[data-silent] { border-style: dashed; }
 .wire-slot[data-silent], .wire-when { color: #c9bfb2; }
 .wire-when { font-size: 0.85rem; }
-.wire-name, .wire-dispute { font-weight: 600; }
+.wire-name { font-weight: 600; }
 
 /* One column on a phone: equal heights would only stretch the silent slots. */
 @media (max-width: 640px) {

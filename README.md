@@ -56,7 +56,7 @@ What you see:
 - **The globe** turns when you drag it. Click a country to see its headlines.
 - **Click a headline** to open its page, with the source links and the reason it is there.
   **Wires side by side** there shows which of nine big news agencies and broadcasters carry the
-  story, each in its own words, and says **Disputed** when one of them carries a denial.
+  story, each in its own words.
   **Escape** goes one step back.
 - **The line at the top** says how old the news is, and says so in words when something is wrong.
 
