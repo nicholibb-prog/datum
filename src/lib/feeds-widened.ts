@@ -10,8 +10,7 @@ import type { Layer, OutletClass } from "@/lib/types";
  * rule does not treat as a listed domain; it adds reporting but never
  * corroboration.
  *
- * Every URL below answered 200 with RSS/Atom in the probe run recorded in
- * /home/oc/geo-feed/work/probe-after.txt. `agent: "browser"` is used only for
+ * Every URL below answered 200 with RSS/Atom when it was added. `agent: "browser"` is used only for
  * hosts that reject the Datum user agent (US State Department).
  */
 /**
@@ -86,7 +85,6 @@ export const WIDENED_FEEDS: WidenedFeed[] = [
   w("middleeastmonitor", "Middle East Monitor", "https://www.middleeastmonitor.com/feed/", "Middle East Monitor", "GBR", "local_press", 15),
   w("premium-times", "Premium Times", "https://www.premiumtimesng.com/feed/", "Premium Times", "NGA", "local_press", 15),
 
-  w("reuters-world", "Reuters world", G + "site:reuters.com/world&hl=en-US&gl=US&ceid=US:en", "Reuters", null, "wire", 10, "rss", "political", "en", "no"),
   w("thenewhumanitarian", "The New Humanitarian", "https://www.thenewhumanitarian.org/rss.xml", "The New Humanitarian", null, "local_press", 30),
   w("hrw", "Human Rights Watch", "https://www.hrw.org/rss/news", "Human Rights Watch", null, "local_press", 30),
   w("amnesty", "Amnesty International", "https://www.amnesty.org/en/latest/feed/", "Amnesty International", null, "local_press", 30),

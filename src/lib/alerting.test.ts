@@ -52,6 +52,12 @@ describe("failure alerting (transition only)", () => {
     expect(lines).toHaveLength(2);
   });
 
+  it("says why the cloud lane is down, also while the local model fills in", () => {
+    const filling = { ...healthy, triageError: "DeepSeek is out of credit. The local model is filling in." };
+    const { lines } = run([filling, filling, filling]);
+    expect(lines).toEqual(["ALERT triage: DeepSeek is out of credit. The local model is filling in."]);
+  });
+
   it("alerts when the desk stops publishing, and says OK when it recovers", () => {
     const { lines } = run([deskStale, deskStale, deskStale, deskStale, healthy]);
     expect(lines[0]).toContain("ALERT desk: no new snapshot for");

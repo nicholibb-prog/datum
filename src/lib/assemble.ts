@@ -7,9 +7,10 @@ import { pinMatchesTitle, type PlacePin } from "@/lib/pins";
 import { sanitizeTitle } from "@/lib/sanitize";
 import { ruleTriage } from "@/lib/classify";
 import { eventId, itemId, Ledger, reconcile, type DropLedger, type DuplicateRecord, type RejectedRecord } from "@/lib/drop-log";
-import { rowKey, type Accounting } from "@/lib/accounting";
+import { accountRows, rowKey, type Accounting, type RowKey } from "@/lib/accounting";
 import { anchorReason } from "@/lib/anchor";
-import type { Classification, Corroboration, EventSource, GeoEvent, RawItem } from "@/lib/types";
+import type { RailCapInfo } from "@/lib/rail-status";
+import type { Classification, Corroboration, EventSource, GeoEvent, RawItem, Triage } from "@/lib/types";
 
 /**
  * geo-fix2 (t2390u/t2395u): a rail row may never read as future-dated. Feed
@@ -48,6 +49,12 @@ const DAY = 24 * 60 * 60 * 1000;
 const TITLE_WINDOW = 36 * 60 * 60 * 1000;
 const CLUSTER_WINDOW = 12 * 60 * 60 * 1000;
 const MUST_KEEP = 36 * 60 * 60 * 1000;
+/**
+ * SPEC.md: "a side rail of up to 100 political items" and "cap after the
+ * window filter ... must-see cards are kept ahead of ordinary ones". One
+ * ceiling for the political rail; physical rows are a separate section.
+ */
+export const RAIL_CAP = 100;
 const STOPS = new Set(
   "the a an of in on to and or for with after as at by from its be is are was were that this over into".split(" "),
 );
@@ -62,17 +69,22 @@ interface Prepared extends RawItem {
 }
 
 /**
- * What a row's classifier said about it. Okkin annotations win; a row Okkin
- * never reached gets the rule fallback (`classified: false`, so nothing claims
- * a model produced it). Every row has a call, which is what keeps a
- * geopolitics item out of the reject bucket when its headline names no place.
+ * The label on a row: the model's when one has answered, the word rules'
+ * otherwise (`classified: false`, so nothing claims a model produced it).
+ *
+ * A model can bring a headline forward, never take one off the page: where the
+ * word rules say a headline belongs, a model's "no" shows as its label and
+ * moves nothing.
  */
-function triageFor(item: RawItem, classification?: Classification) {
-  // "deepseek" / "okkin" in the annotation map means a model already produced
-  // a verdict for this key; "rules" / "unclassified" means it has not.
-  const okkin = classification === undefined ? undefined : item.triage;
-  if (okkin) return okkin;
-  return { ...ruleTriage(item.title, item.outlet), classified: false };
+function triageFor(item: RawItem, verdict?: Triage): Triage {
+  const rule = ruleTriage(item.title, item.outlet);
+  if (!verdict?.classified) return { ...rule, classified: false };
+  return { ...verdict, geo: verdict.geo === "yes" || rule.geo === "yes" ? "yes" : verdict.geo };
+}
+
+/** Where the build looks up what a model said about a row, by event id. */
+export interface Verdicts {
+  get(id: string): Triage | undefined;
 }
 
 function onRail(event: GeoEvent): boolean {
@@ -604,19 +616,22 @@ async function locate(raw: RawItem[], pins: PlacePin[], tick?: Tick): Promise<Pe
       reasons.size > 0 &&
       [...reasons].every((reason) => reason === "reported_fatalities" || reason === "mass_casualty_disaster");
     const official = sources.some((source) => source.outletClass === "official");
-    // READY.md #1: must-see needs a country or a desk. The official-outlet
+    // Must-see needs a country or a desk. The official-outlet
     // lane anchors a row on the rail but, on its own, does not seal a
     // material-word title ("Notice of OFAC Sanctions Action") with neither.
     const placeOrDesk = row.names.length > 0 || Boolean(row.country) || themes.length > 0;
     // Outlet badges (two outlets carrying the same notice, or an official
     // source) only count on a row that also names a place or a desk.
     const corroborated = corroboration === "multi" && placeOrDesk;
+    // SPEC.md: a seal needs the material rule plus one of official /
+    // two listed domains / dataset alert. A triage verdict is an overlay that
+    // annotates the row (and can anchor the depth shell); it never seals one
+    // on its own, however confident the model is.
     const gate =
-      (reasons.size > 0 && !bareCasualty && (row.item.datasetAlert || corroborated || (official && placeOrDesk))) ||
-      (row.item.triage?.classified === true && row.item.triage.geo === "yes");
+      reasons.size > 0 && !bareCasualty && (row.item.datasetAlert || corroborated || (official && placeOrDesk));
     const id = hashIdCached(row.item.canonical);
     const triage = row.item.triage;
-    const classification: Classification = triage ? (triage.classified ? "okkin" : "rules") : "unclassified";
+    const classification: Classification = triage ? (triage.classified ? (triage.classifiedBy ?? "local") : "rules") : "unclassified";
     events.push({
       id,
       title: row.item.title,
@@ -665,31 +680,21 @@ async function locate(raw: RawItem[], pins: PlacePin[], tick?: Tick): Promise<Pe
     if (!head) continue;
     const keptSplit = set.splitOverCountry.has(event.id);
     const triage = head.triage;
-    // t2397: a classifier (Okkin, or the rule fallback that stands in for it)
-    // has seen every row. Its "yes" is an anchor of its own: a geopolitics item
-    // whose headline names no country is no longer rejected for that alone.
-    // Its "no" is recorded with a reason. Rows with neither call fall through
-    // to the place/desk/material rules exactly as before.
+    // A "yes" from the word rules or a model is an anchor of its own: a world
+    // news headline that names no country is not rejected for that alone. A
+    // model's "no" rejects nothing (see triageFor).
     const triagedGeo = triage?.geo === "yes";
-    // t2411: only the legacy rule fallback may reject on a "no". A model
-    // verdict (DeepSeek or Okkin) is kept as `classification: no` with its tag:
-    // Okkin is paid for on every private/controversial item, so the row must
-    // reach the desk instead of being dropped in the reject pass.
-    const triagedOut = triage?.geo === "no" && triage.classified === false;
     const reason = keptSplit
       ? null
-      : triagedOut
-        ? "classified_not_geopolitical"
-        : anchorReason({
-            layer: head.layer,
-            // t2411: a model "yes" keeps the row (classification: yes).
-            mentioned: triagedGeo ? ["triaged"] : event.mentionedIso3,
-            country: event.countryIso3,
-            themes: event.themes,
-            reasons: event.mustSeeReasons,
-            datasetAlert: head.datasetAlert,
-            title: event.title,
-          });
+      : anchorReason({
+          layer: head.layer,
+          mentioned: triagedGeo ? ["triaged"] : event.mentionedIso3,
+          country: event.countryIso3,
+          themes: event.themes,
+          reasons: event.mustSeeReasons,
+          datasetAlert: head.datasetAlert,
+          title: event.title,
+        });
     if (reason) rejectedRows.push({ ...describe(head), reason });
     if (keptSplit) splitKeptRows.push(splitDescribe(head));
   }
@@ -710,8 +715,8 @@ async function locate(raw: RawItem[], pins: PlacePin[], tick?: Tick): Promise<Pe
   //   rejected    the reject pass described this row, with a reason,
   //   shown       every other row: the event it became (or merged into) is on
   //               the desk. These are the rows behind `deskOf`.
-  // The walk visits every ingested row exactly once, so the three buckets add
-  // up to `ingested` by construction and nothing is left to be "lost".
+  // `accountRows` visits every ingested row exactly once, so the three buckets
+  // add up to `ingested` and nothing is left to be "lost".
   // Identity is outlet + RAW url. `rejectedRows` still carries it; `rejected`
   // holds the canonical URL that went into the ledger, so it cannot be used.
   const rejectedKeys = new Set(rejectedRows.map((row) => rowKey(row.outlet, row.url)));
@@ -722,42 +727,31 @@ async function locate(raw: RawItem[], pins: PlacePin[], tick?: Tick): Promise<Pe
     deskUrls.add(event.url.trim());
     for (const source of event.sources) deskUrls.add(source.url.trim());
   }
-  const seenIdentity = new Set<string>();
-  let rejectedCount = 0;
-  let duplicateCount = 0;
-  let shownCount = 0;
-  const orphans: { outlet: string; url: string }[] = [];
+  // t2397: the buckets come from `accountRows`, the function the ledger
+  // identity is unit-tested against (src/lib/accounting.test.ts). This build is
+  // its one caller, so the tested function is the running one; a divergence
+  // between the walk and the ledger shows up as `lost` rows and a false
+  // `reconciled` flag, not as a comment nobody executes.
+  const usableRows: RowKey[] = [];
+  let unusableRowCount = 0;
   for (const row of raw) {
     const url = (row.url ?? "").trim();
+    // prepareLedger lists these as `unusable`; a row with no URL can never be
+    // shown or rejected by identity, so it is booked as a duplicate row (the
+    // behaviour the walk has always had) and the identity still balances.
     if (!url) {
-      duplicateCount += 1;
+      unusableRowCount += 1;
       continue;
     }
-    const key = rowKey(row.outlet, url);
-    if (rejectedKeys.has(key)) {
-      rejectedCount += 1;
-      continue;
-    }
-
-    if (seenIdentity.has(key)) {
-      duplicateCount += 1;
-      continue;
-    }
-    seenIdentity.add(key);
-    if (deskUrls.has(url)) shownCount += 1;
-    else orphans.push({ outlet: row.outlet, url });
+    usableRows.push({ outlet: row.outlet, url });
   }
-  if (orphans.length > 0) {
-    for (const row of orphans.slice(0, 20)) console.error(`datum ledger lost row outlet=${row.outlet} url=${redactUrl(row.url)}`);
-    if (orphans.length > 20) console.error(`datum ledger lost ${orphans.length - 20} more rows (first 20 above)`);
-  }
+  const accounting = accountRows({ ingested: usableRows, surviving: [...deskUrls], rejected: [...rejectedKeys] });
+  for (const row of accounting.lost.slice(0, 20)) console.error(`datum ledger lost row outlet=${row.outlet} url=${redactUrl(row.url)}`);
+  if (accounting.lost.length > 20) console.error(`datum ledger lost ${accounting.lost.length - 20} more rows (first 20 above)`);
   const census: Accounting = {
+    ...accounting,
     ingested: raw.length,
-    shown: shownCount,
-    duplicates: duplicateCount,
-    rejected: rejectedCount,
-    lost: orphans,
-    reconciled: orphans.length === 0,
+    duplicates: accounting.duplicates + unusableRowCount,
   };
   if (process.env.DATUM_TRACE) console.log("TRACE", JSON.stringify(events.map((e) => [e.title, e.id, e.layer, e.mustSee, e.mentionedIso3])));
   return {
@@ -790,9 +784,11 @@ function anchoredE(event: GeoEvent): boolean {
 export interface Desk {
   rail: GeoEvent[];
   depth: GeoEvent[];
-  /** Every run-of-show event (rail plus physical), before the depth window. */
+  /** Every run-of-show event (rail plus physical), before the depth window and
+   * before the 100-row rail cap, so a capped row still gets its triage call. */
   deskOf: GeoEvent[];
-  ledger: DropLedger;
+  /** The ledger plus SPEC.md's rail split (kept vs held by the cap). */
+  ledger: DropLedger & { rail: RailCapInfo };
 }
 
 export async function buildDesk(
@@ -801,7 +797,7 @@ export async function buildDesk(
   now: number,
   prevFirstSeen?: Map<string, number>,
   memoSeed?: string,
-  annotations?: Map<string, Classification>,
+  verdicts?: Verdicts,
   tick?: Tick,
 ): Promise<Desk> {
   const start = process.hrtime.bigint();
@@ -809,13 +805,11 @@ export async function buildDesk(
   // the rail, so a row's verdict can keep it (or reject it) and every row is
   // processed by Okkin or by the rule fallback, never by neither. Item 1: this
   // loop is the largest single phase (~205 ms at 4.4k), so it yields too.
-  const anon = annotations?.size ? annotations : null;
   const triaged: RawItem[] = [];
   for (let i = 0; i < raw.length; i += 1) {
     if (tick && i % CHUNK === 0) await tick();
     const item = raw[i]!;
-    const classification = anon?.get(hashIdCached(canonicalCached(item.url)));
-    triaged.push({ ...item, triage: triageFor(item, classification) });
+    triaged.push({ ...item, triage: triageFor(item, verdicts?.get(hashIdCached(canonicalCached(item.url)))) });
   }
   const permanent = await permanentFor(triaged, pins, memoSeed, tick);
   const tLocate = process.hrtime.bigint();
@@ -844,14 +838,28 @@ export async function buildDesk(
     return onRail(event);
   });
   const byTime = (a: GeoEvent, b: GeoEvent) => stamp(b.seenAt) - stamp(a.seenAt);
-  // No per-day ceiling: every anchored event from the last 24h (and must-see
-  // rows up to MUST_KEEP) reaches the rail. Must-see rows still sort first.
   const order = (list: GeoEvent[]) => {
     const must = list.filter((event) => event.mustSee).sort(byTime);
     const rest = list.filter((event) => !event.mustSee).sort(byTime);
     return [...must, ...rest];
   };
-  const rail = order(fresh);
+  // SPEC.md: the rail holds up to 100 political rows, capped AFTER the
+  // window filter above. The cap is volume, not importance: must-see rows are
+  // ordered ahead of ordinary ones so a seal is never cut for a routine row.
+  // SPEC.md: no listed source is hidden and no outlet is ranked or capped;
+  // a prolific wire keeps every row inside the 100-row volume ceiling. Physical
+  // rows (quakes, storms) have their own section and no part in that ceiling.
+  // `deskOf` stays uncapped: a row held by the volume cap is still in the depth
+  // shells and still owed a triage call.
+  const political = order(fresh.filter((event) => event.layer === "political"));
+  const railPolitical = political.slice(0, RAIL_CAP);
+  const physical = fresh.filter((event) => event.layer === "physical").sort(byTime);
+  const rail = [...railPolitical, ...physical];
+  const railCap: RailCapInfo = {
+    cap: RAIL_CAP,
+    kept: railPolitical.length,
+    held: political.length - railPolitical.length,
+  };
   const depth = sealed
     .filter((event) => inDepthWindow(event.seenAt, now) && (anchoredE(event)))
     .sort(byTime);
@@ -867,7 +875,13 @@ export async function buildDesk(
     const end = process.hrtime.bigint();
     console.error(`datum build ms locate=${Number(tLocate - start) / 1e6} total=${Number(end - start) / 1e6} rows=${raw.length}`);
   }
-  return { rail, depth, deskOf, ledger: ledgerFor(raw.length, deskOf, permanent) };
+  // The ledger's `shown` is the desk population (rail + depth), so it can
+  // exceed the rail ceiling. Carry the cap split beside it: ledgerLine then
+  // says how many rows the rail shows and how many the cap holds back,
+  // instead of presenting the desk count as if every row were on the rail.
+  const ledger = ledgerFor(raw.length, deskOf, permanent) as DropLedger & { rail: RailCapInfo };
+  ledger.rail = railCap;
+  return { rail, depth, deskOf, ledger };
 }
 
 /**

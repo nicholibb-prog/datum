@@ -1,9 +1,8 @@
 import { spendReport } from "@/lib/spend-report";
 
 /**
- * geo-t2560: DeepSeek spend for the MT day against the hard cap
- * (DEEPSEEK_DAILY_BUDGET_USD, default $0.10). Reads the guard's own ledger, so
- * it never builds a desk and agrees with what the triage lane enforces.
+ * What DeepSeek cost today against the hard cap (DEEPSEEK_DAILY_BUDGET_USD). Reads
+ * the budget guard's own ledger, so it agrees with what the lane enforces.
  */
 export async function GET() {
   const report = spendReport(Date.now());

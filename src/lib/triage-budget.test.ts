@@ -30,7 +30,7 @@ const LATE = Date.UTC(2026, 10, 22, 6, 59, 0);
 /** 2026-11-22 00:30 MT. */
 const NEXT_DAY = Date.UTC(2026, 10, 22, 7, 30, 0);
 
-describe("t2548 DeepSeek daily budget guard", () => {
+describe("the daily DeepSeek budget", () => {
   it("defaults to $0.10 a day and names the MT calendar day", () => {
     expect(deepseekDailyBudgetUsd({})).toBe(0.1);
     expect(DEEPSEEK_DAILY_BUDGET_USD_DEFAULT).toBe(0.1);

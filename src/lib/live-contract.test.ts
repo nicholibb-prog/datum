@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { RAIL_TARGET_PER_DAY, looksLikeSnapshot, railProgress, railProgressLine } from "@/lib/live-contract";
+import { RAIL_TARGET_PER_DAY, lastDayRows, looksLikeSnapshot, railProgress, railProgressLine } from "@/lib/live-contract";
 import type { GeoEvent, Snapshot } from "@/lib/types";
 
 const NOW = Date.UTC(2026, 10, 14, 22, 0, 0);
@@ -70,6 +70,20 @@ describe("railProgress", () => {
   });
 });
 
+describe("rows past the list's limit", () => {
+  const listed = [event({ id: "a" }), event({ id: "b" })];
+  const old = event({ id: "old", seenAt: new Date(NOW - 25 * 3_600_000).toISOString() });
+  const day = lastDayRows(listed, [event({ id: "b" }), event({ id: "c" }), old, event({ id: "quake", layer: "physical" })], NOW);
+
+  it("a desk or a title filter can find them, once each and only from the last day", () => {
+    expect(day.map((row) => row.id)).toEqual(["a", "b", "c"]);
+  });
+
+  it("the list says how many there are", () => {
+    expect(railProgressLine(railProgress(listed, NOW), railProgress(day, NOW).perDay)).toBe("2 of 3 last 24h · 98 short of 100/day");
+  });
+});
+
 describe("looksLikeSnapshot", () => {
   const base: Snapshot = {
     events: [],
@@ -87,7 +101,6 @@ describe("looksLikeSnapshot", () => {
     deskOf: [],
     ledger: { ingested: 0, shown: 0, duplicates: 0, rejected: 0, reconciled: true, byReason: {}, byReasonRowsUnlisted: 0, records: [] },
     okkin: null,
-    summaries: {},
   };
 
   it("accepts a shaped snapshot", () => {
@@ -99,5 +112,13 @@ describe("looksLikeSnapshot", () => {
     expect(looksLikeSnapshot("{}")).toBe(false);
     expect(looksLikeSnapshot({ error: "boom" })).toBe(false);
     expect(looksLikeSnapshot({ ...base, phase: "broken" })).toBe(false);
+  });
+
+  it("rejects stale/partial flags that are not booleans", () => {
+    // The rail prints these as stale/partial copy, so a truthy string must not
+    // pass as a shaped snapshot and paint an outage that is not there.
+    expect(looksLikeSnapshot({ ...base, stale: "no" })).toBe(false);
+    expect(looksLikeSnapshot({ ...base, partial: 1 })).toBe(false);
+    expect(looksLikeSnapshot({ ...base, stale: undefined })).toBe(false);
   });
 });

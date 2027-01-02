@@ -1,7 +1,6 @@
 #!/usr/bin/env node
 /**
- * Item 192: this box's default `node` is 18.19.1 (the project needs >= 22.6
- * for `--experimental-strip-types`). Before this check, `npm start` from a
+ * Item 192: the project needs Node >= 22.6 for `--experimental-strip-types`. Before this check, `npm start` from a
  * fresh shell died with a stack trace; now it says what is wrong and how to fix
  * it. Wired as `prestart`/`predev`/`prebuild`, which npm runs with the same
  * interpreter the real command would use.
@@ -30,8 +29,7 @@ function main() {
   if (nodeOk(process.versions.node)) return;
   console.error(
     `Node ${MIN_NODE}+ required; found v${process.versions.node}.\n` +
-      "Use ops/datum-env.sh (it selects ~/.local/node-v22.12.0-linux-x64/bin) " +
-      "or put that bin directory first on PATH.",
+      "Install the current LTS version from https://nodejs.org, open a new terminal, and try again.",
   );
   process.exit(1);
 }

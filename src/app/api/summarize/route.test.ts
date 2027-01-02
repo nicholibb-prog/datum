@@ -102,6 +102,66 @@ describe("headline sanitising (item 76 remainder)", () => {
   });
 });
 
+describe("the summarizer cannot wedge or be reached by the refresh path", () => {
+  it("answers 504 with retry-after when the model hangs, and the next call is allowed", async () => {
+    vi.useFakeTimers();
+    try {
+      const { SUMMARY_TIMEOUT_MS, POST } = await import("@/app/api/summarize/route");
+      let finish: (value: Response) => void = () => undefined;
+      const pending = new Promise<Response>((resolve) => {
+        finish = resolve;
+      });
+      let calls = 0;
+      const fetchSpy = vi.fn(() => {
+        calls += 1;
+        // The first call hangs; the retry answers at once.
+        if (calls === 1) return pending;
+        return Promise.resolve(Response.json({ response: "Two sentences." }));
+      });
+      vi.stubGlobal("fetch", fetchSpy);
+      const hung = POST(post("Hanging model"));
+      await vi.advanceTimersByTimeAsync(SUMMARY_TIMEOUT_MS);
+      const refused = await hung;
+      expect(refused.status).toBe(504);
+      expect(refused.headers.get("retry-after")).toBe("5");
+      expect(await refused.json()).toEqual({ error: "The local summarizer is taking too long. The feed is unaffected." });
+      // The slot is handed back, so the operator's retry is not a false "busy".
+      finish(Response.json({ response: "Two sentences." }));
+      await vi.advanceTimersByTimeAsync(0);
+      expect((await POST(post("Retry"))).status).toBe(200);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("refuses a non-string headline without spending a model call", async () => {
+    const fetchSpy = vi.fn(async () => Response.json({ response: "Two sentences." }));
+    vi.stubGlobal("fetch", fetchSpy);
+    const { POST } = await import("@/app/api/summarize/route");
+    const response = await POST(
+      new Request(`http://127.0.0.1:${PORT}/api/summarize`, {
+        method: "POST",
+        headers: { "content-type": "application/json", origin: `http://127.0.0.1:${PORT}` },
+        body: JSON.stringify({ title: { not: "a string" } }),
+      }),
+    );
+    expect(response.status).toBe(400);
+    expect(fetchSpy).not.toHaveBeenCalled();
+  });
+
+  it("is POST only, so a poll or a GET can never trigger a model call", async () => {
+    const route = await import("@/app/api/summarize/route");
+    expect(typeof route.POST).toBe("function");
+    expect("GET" in route).toBe(false);
+  });
+
+  it("the events route has no path to the summarizer or the local model", async () => {
+    const { readFileSync } = await import("node:fs");
+    const source = readFileSync(new URL("../events/route.ts", import.meta.url), "utf8");
+    expect(source).not.toMatch(/summarize|okkin|local-budget|triage/);
+  });
+});
+
 describe("caller identity cannot be spoofed into a fresh budget (item 75)", () => {
   it("two different forwarded-for values share the local bucket", async () => {
     const fetchSpy = vi.fn(async () => Response.json({ response: "Two sentences." }));

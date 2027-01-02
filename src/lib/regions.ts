@@ -28,5 +28,3 @@ export function regionOf(iso3: string | null | undefined): string | null {
   if (ASIA.has(iso3)) return "Asia";
   return null;
 }
-
-export const REGION_ORDER = ["Europe", "West Asia", "Asia", "Africa", "Americas", "Oceania", "Polar"];

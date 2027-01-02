@@ -124,6 +124,40 @@ export function verifySession(secret: string, token: string, now = Date.now(), d
   }
 }
 
+/**
+ * G17 token matrix: one credential decision, used by the proxy and by the
+ * health route's detail gate.
+ *
+ * Fail-closed rule: every credential that is presented must be valid. A
+ * present-but-wrong `x-datum-token` header does not fall through to a valid
+ * cookie, and a stale cookie alongside the right header still refuses —
+ * "one of your two credentials is wrong" must never read as "you are in".
+ * An absent or empty header leaves the cookie as the only credential. The
+ * header value is compared raw (no trim), so `" token "` and `"   "` are
+ * rejected rather than normalised into a match.
+ */
+export function credentialsAccepted(input: {
+  dashToken?: string;
+  cookie?: string;
+  header?: string;
+  sessionSecret?: string;
+  now?: number;
+}): boolean {
+  const token = (input.dashToken ?? "").trim();
+  // No DASH_TOKEN configured is the documented local open desk (SPEC.md).
+  if (!token) return true;
+  const header = input.header;
+  const headerPresent = header !== undefined && header !== "";
+  const cookiePresent = Boolean(input.cookie);
+  if (!headerPresent && !cookiePresent) return false;
+  if (headerPresent && !safeEqual(header, token)) return false;
+  if (cookiePresent) {
+    if (!input.sessionSecret) return false;
+    if (!verifySession(input.sessionSecret, input.cookie ?? "", input.now ?? Date.now(), token)) return false;
+  }
+  return true;
+}
+
 export function requestAllowed(input: {
   dashToken: string | undefined;
   pathname: string;
@@ -136,15 +170,8 @@ export function requestAllowed(input: {
   if (!token) return "open";
   if (input.pathname === "/unlock" || input.pathname === "/api/session") return "open";
   // Item 181: the supervisor's liveness probe is loopback-only and must never
-  // be answered with a 401 (that reads as "up" but proves nothing).
+  // be answered with a 401 (that reads as "up" but proves nothing). The route
+  // itself decides how much of the body a caller may see (R-05).
   if (input.pathname === "/api/health") return "open";
-  if (input.header && safeEqual(input.header, token)) return "ok";
-  if (
-    input.cookie &&
-    input.sessionSecret &&
-    verifySession(input.sessionSecret, input.cookie, input.now ?? Date.now(), token)
-  ) {
-    return "ok";
-  }
-  return "locked";
+  return credentialsAccepted(input) ? "ok" : "locked";
 }

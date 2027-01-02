@@ -1,60 +1,65 @@
 /**
- * t2548: the cheap triage worker. One unit of work, called once per pass:
+ * One triage pass: ask a model to sort the headlines the ledger does not hold.
  *
- *   1. take every row the ledger does not hold (dedupe: a sorted row never
- *      goes to Okkin or DeepSeek again), in arrival order;
- *   2. if host RAM is above OKKIN_RAM_LIMIT_PCT or Ollama is down, stop: no
- *      row is marked, every row waits for the next pass;
- *   3. sort every new row with the free local model in short batches with a
- *      cool-down between batches;
- *   4. rows marked escalate/important/ambiguous go to DeepSeek Flash in large
- *      batches, one call in flight, each reserved against the hard daily MT
- *      budget first; when the budget is spent the lane pauses and those rows
- *      wait for the next MT day;
- *   5. everything else is banked "done" in the persistent ledger.
+ *   1. take the rows without an answer, in the order given, up to the pass cap;
+ *   2. send them to DeepSeek in full batches, each reserved against the hard
+ *      daily budget first and settled at what it really cost;
+ *   3. if DeepSeek is down or its budget is spent, the free local model covers
+ *      a bounded slice (or it does the whole pass, when it is the primary lane);
+ *   4. bank the answers in the ledger, so a row is never asked twice.
  *
- * Nothing is dropped and nothing is guessed.
+ * A headline with contact details in it never goes to the cloud (privacy-gate.ts).
+ * It keeps its word-rule label unless the local model is doing the work.
+ *
+ * A lane that refuses a call is closed for a while (lane-health.ts) and the pass
+ * stops asking it. The rows wait without using up a try. Only a row whose own
+ * answer is missing from a good reply counts one.
  */
-import type { Triage } from "@/lib/okkin";
+import { deepseekBatch, deepseekCeilingUsd } from "@/lib/deepseek-lane";
+import type { Triage } from "@/lib/types";
+import { LaneHealth, type LaneFailure } from "@/lib/lane-health";
+import { holdsPrivateDetail } from "@/lib/privacy-gate";
 import { BudgetGuard } from "@/lib/triage-budget";
-import { batchEstimateUsd } from "@/lib/triage-estimate";
-import { isEscalation, laneAsTriage, type LaneDecision, type LaneRow } from "@/lib/triage-lane";
-import { ledgerPathFor, budgetPathFor } from "@/lib/triage-paths";
+import { laneAsTriage, type LaneRow } from "@/lib/triage-lane";
+import { budgetPathFor } from "@/lib/triage-paths";
 import { trimEntries } from "@/lib/triage-ledger-bound";
-import { laneModels, pickLaneModel, runLaneBatches } from "@/lib/triage-okkin-lane";
+import { laneModels, pickLaneModel, runLaneBatches, unloadModel } from "@/lib/triage-okkin-lane";
 import { ramGate, readMemInfo, type MemInfo } from "@/lib/triage-ram";
-import { deepseekDailyBudgetUsd, deepseekLaneBatchSize, deepseekLaneConcurrency, ledgerMaxDays, ledgerMaxEntries, okkinRamLimitPct, priceSheet } from "@/lib/triage-lane-config";
-import { deepseekBatch } from "@/lib/deepseek-batch";
+import { deepseekLaneBatchSize, deepseekDailyBudgetUsd, ledgerMaxDays, ledgerMaxEntries, deepseekLaneConcurrency, okkinFallbackOn, okkinPassBudgetMs, okkinRamLimitPct, triagePassBudgetMs, triagePassMaxRows, triagePrimaryLane } from "@/lib/triage-lane-config";
 import type { TriageLedger } from "@/lib/triage-ledger";
+import { existsSync } from "node:fs";
+import { join } from "node:path";
 
 type Env = Record<string, string | undefined>;
 type Sleeper = (ms: number) => Promise<void>;
 
 export interface LaneResult {
-  /** Rows offered to this pass (not held by the ledger). */
+  /** Rows without an answer when the pass began. */
   newRows: number;
   heldByLedger: number;
-  /** Rows sorted locally this pass. */
+  /** Rows the local model answered. */
   sortedLocally: number;
-  /** Rows the local model marked escalate/important/ambiguous. */
-  escalated: number;
-  /** Rows answered by DeepSeek. */
-  deepseekAnswered: number;
-  /** Rows that must wait (Okkin down, RAM high, budget spent, call errors). */
+  /** Rows the cloud model answered. */
+  cloudAnswered: number;
+  /** Rows that still have no answer and wait for a later pass. */
   waiting: number;
-  /** B7/147: Okkin batches that answered nothing and the rows they held. */
-  failedBatches?: number;
-  failedRows?: number;
-  decisions: Map<string, LaneDecision>;
+  /** Of those, rows beyond the per-pass cap (newest are offered first). */
+  deferred: number;
+  /** Rows kept off the cloud because they carry contact details. They do not count as waiting. */
+  keptPrivate: number;
   answers: Map<string, Triage>;
-  okkin: { ran: boolean; model: string | null; error: string | null; calls: number };
-  deepseek: { ran: boolean; calls: number; paused: boolean; reason: string | null; spentTodayUsd: number; budgetUsd: number };
+  local: { ran: boolean; model: string | null; failure: LaneFailure | null; calls: number };
+  cloud: { ran: boolean; calls: number; failure: LaneFailure | null; budgetSpent: boolean; spentTodayUsd: number; budgetUsd: number };
   tookMs: number;
+  /** Which lane did the work: cloud, cloud then local, or local only. */
+  mode: "cloud" | "cloud+local" | "local";
 }
 
 export interface LaneOptions {
   env?: Env;
   ledger: TriageLedger;
+  /** Which lanes are resting after a failure. Omitted: a fresh one, both open. */
+  health?: LaneHealth;
   budget?: BudgetGuard;
   /** Clock once per pass (tests pin it). */
   now?: number;
@@ -62,57 +67,61 @@ export interface LaneOptions {
   /** Memory reading; omitted -> /proc/meminfo, explicit null -> no gate. */
   mem?: MemInfo | null;
   sleep?: Sleeper;
+  /** Test hook: force the lane mode instead of reading data/OKKIN_TAKEOVER and the env. */
+  mode?: TriageMode;
+  /** False: send full batches only and leave the rest for later. Default true. */
+  flush?: boolean;
+  /** False on a pass that only tests whether the cloud is back: the graphics card stays idle. */
+  localAllowed?: boolean;
+}
+
+export type TriageMode = "cloud" | "local";
+
+/**
+ * Which lane does the work: DeepSeek through Jev, unless the file
+ * data/OKKIN_TAKEOVER (npm run triage -- local), TRIAGE_PRIMARY_LANE=okkin or
+ * ENSEMBLE_TRIAGE=off gives the work to the local model.
+ */
+export function triageMode(env: Env = process.env): TriageMode {
+  const dir = (env.DATUM_DIR ?? process.cwd()).trim() || process.cwd();
+  if (existsSync(join(dir, "data", "OKKIN_TAKEOVER"))) return "local";
+  return triagePrimaryLane(env) === "okkin" ? "local" : "cloud";
 }
 
 export function defaultBudget(env: Env = process.env): BudgetGuard {
   return new BudgetGuard(budgetPathFor(env), deepseekDailyBudgetUsd(env));
 }
 
-async function mapLimit<T, R>(items: T[], limit: number, work: (item: T) => Promise<R>): Promise<R[]> {
-  const results = new Array<R>(items.length);
-  let cursor = 0;
-  async function lane(): Promise<void> {
-    while (cursor < items.length) {
-      const index = cursor++;
-      results[index] = await work(items[index]!);
-    }
-  }
-  await Promise.all(Array.from({ length: Math.max(1, Math.min(limit, items.length)) }, lane));
-  return results;
-}
-
 export async function runTriageLane(rows: LaneRow[], options: LaneOptions): Promise<LaneResult> {
   const env = options.env ?? process.env;
   const now = options.now ?? Date.now();
-  const doFetch = options.doFetch ?? fetch;
   const ledger = options.ledger;
   const budget = options.budget ?? defaultBudget(env);
+  const health = options.health ?? new LaneHealth();
   const started = Date.now();
-  const decisions = new Map<string, LaneDecision>();
-  const answers = new Map<string, Triage>();
+  const mode = options.mode ?? triageMode(env);
+  const opened = budget.snapshot(now);
   const result: LaneResult = {
     newRows: 0,
     heldByLedger: 0,
     sortedLocally: 0,
-    escalated: 0,
-    deepseekAnswered: 0,
+    cloudAnswered: 0,
     waiting: 0,
-    decisions,
-    answers,
-    okkin: { ran: false, model: null, error: null, calls: 0 },
-    deepseek: { ran: false, calls: 0, paused: false, reason: null, spentTodayUsd: 0, budgetUsd: budget.snapshot(now).budgetUsd },
+    deferred: 0,
+    keptPrivate: 0,
+    answers: new Map(),
+    local: { ran: false, model: null, failure: null, calls: 0 },
+    cloud: { ran: false, calls: 0, failure: null, budgetSpent: opened.paused, spentTodayUsd: opened.spentUsd, budgetUsd: opened.budgetUsd },
     tookMs: 0,
+    mode,
   };
   const fresh: LaneRow[] = [];
   const seen = new Set<string>();
   for (const row of rows) {
     if (seen.has(row.id)) continue;
     seen.add(row.id);
-    if (ledger.holdOff(row.id, now)) {
-      result.heldByLedger += 1;
-      continue;
-    }
-    fresh.push(row);
+    if (ledger.holdOff(row.id, now)) result.heldByLedger += 1;
+    else fresh.push(row);
   }
   result.newRows = fresh.length;
   // Bound the ledger (age + entry cap), then write the bound over the file:
@@ -125,101 +134,162 @@ export async function runTriageLane(rows: LaneRow[], options: LaneOptions): Prom
     ledger.touch();
     await ledger.compactAsync();
   }
-  result.deepseek.spentTodayUsd = budget.snapshot(now).spentUsd;
-  // The spend guard covers the whole day, from the first pass of it.
-  const opened = budget.snapshot(now);
-  result.deepseek.paused = opened.paused;
-  if (opened.paused) result.deepseek.reason = `daily DeepSeek budget reached ($${opened.spentUsd.toFixed(4)} of $${opened.budgetUsd.toFixed(2)} on ${opened.day} MT); rows wait for the next MT day`;
   if (fresh.length === 0) {
     result.tookMs = Math.max(1, Date.now() - started);
     return result;
   }
-  const gate = ramGate(okkinRamLimitPct(env), options.mem === undefined ? readMemInfo() : options.mem);
-  if (!gate.ok) {
-    result.okkin.error = `host RAM ${gate.usedPct}% above ${gate.limitPct}%; Okkin lane skipped, rows wait`;
-    result.waiting = fresh.length;
-    result.tookMs = Math.max(1, Date.now() - started);
-    return result;
-  }
-  const models = await laneModels(env, doFetch);
-  const model = models.up ? pickLaneModel(models.models, env) : null;
-  if (!models.up || !model) {
-    result.okkin.error = "Okkin is down (no model answered at 127.0.0.1:11434); rows wait";
-    result.waiting = fresh.length;
-    result.tookMs = Math.max(1, Date.now() - started);
-    return result;
-  }
-  const run = await runLaneBatches(fresh, { env, doFetch, sleep: options.sleep, model, now: () => Date.now() });
-  result.okkin = { ran: true, model, error: run.error, calls: run.calls };
-  result.failedBatches = run.failedBatches;
-  result.failedRows = run.failed.length;
-  result.sortedLocally = run.decisions.size;
-  result.waiting += run.failed.length;
-  const toDeepseek: LaneRow[] = [];
-  for (const row of fresh) {
-    const decision = run.decisions.get(row.id);
-    if (!decision) continue;
-    decisions.set(row.id, decision);
-    if (isEscalation(decision.lane)) {
-      toDeepseek.push(row);
-      continue;
+  const maxRows = triagePassMaxRows(env);
+  const offered = fresh.slice(0, maxRows);
+  result.deferred = fresh.length - offered.length;
+  const context: PassContext = { env, now, doFetch: options.doFetch ?? fetch, sleep: options.sleep, mem: options.mem, ledger, health, budget, result, deadline: started + triagePassBudgetMs(env) };
+  if (mode === "cloud") {
+    await cloudLane(offered, context, options.flush !== false);
+    const left = offered.filter((row) => !result.answers.has(row.id));
+    // Worst case only: the cloud is down or out of budget and rows are still
+    // unanswered, so the local lane covers a bounded slice and unloads again.
+    const cloudOut = result.cloud.failure !== null || result.cloud.budgetSpent;
+    if (left.length > 0 && cloudOut && okkinFallbackOn(env) && options.localAllowed !== false) {
+      result.mode = "cloud+local";
+      await localLane(left, context);
     }
-    answers.set(row.id, laneAsTriage(decision));
+  } else {
+    await localLane(offered, context);
   }
-  result.escalated = toDeepseek.length;
-  if (toDeepseek.length > 0) await deepseekLane(toDeepseek, { env, now, doFetch, ledger, budget, answers, result });
-  else result.waiting = run.failed.length;
-  // geo-t2560: bank only the rows that actually got a row back from a model.
-  // deep-review (B7): a row the local lane marked but DeepSeek never answered
-  // (budget spent, batch error, a bug between the two lanes) was marked done
-  // and held off forever; it is re-offered on the next pass instead.
-  for (const id of answers.keys()) ledger.markDone(id, Date.now());
+  const unanswered = offered.filter((row) => !result.answers.has(row.id));
+  result.keptPrivate = mode === "cloud" ? unanswered.filter((row) => holdsPrivateDetail(row.title, row.outlet)).length : 0;
+  result.waiting = unanswered.length - result.keptPrivate + result.deferred;
+  for (const [id, triage] of result.answers) ledger.markDone(id, now, triage);
   result.tookMs = Math.max(1, Date.now() - started);
   return result;
 }
 
-async function deepseekLane(
-  rows: LaneRow[],
-  ctx: { env: Env; now: number; doFetch: typeof fetch; ledger: TriageLedger; budget: BudgetGuard; answers: Map<string, Triage>; result: LaneResult },
-): Promise<void> {
-  const { env, now, doFetch, ledger, budget, answers, result } = ctx;
-  const size = deepseekLaneBatchSize(env);
-  const chunks: LaneRow[][] = [];
-  for (let index = 0; index < rows.length; index += size) chunks.push(rows.slice(index, index + size));
-  result.deepseek.ran = true;
-  await mapLimit(chunks, deepseekLaneConcurrency(env), async (chunk) => {
-    const price = priceSheet(env);
-    const estimate = batchEstimateUsd(chunk.length, price.inputPerM, price.outputPerM);
-    const reservation = budget.reserve(estimate, now);
-    if (!reservation) {
-      const snap = budget.snapshot(now);
-      result.deepseek.paused = true;
-      result.deepseek.reason = `daily DeepSeek budget reached ($${snap.spentUsd.toFixed(4)} of $${snap.budgetUsd.toFixed(2)} on ${snap.day} MT); rows wait for the next MT day`;
-      result.deepseek.spentTodayUsd = snap.spentUsd;
-      result.waiting += chunk.length;
-      // geo-t2560: no reservation was opened, so settle nothing.
-      return;
-    }
-    const call = await deepseekBatch(chunk, env, doFetch);
-    result.deepseek.calls += 1;
-    for (const row of chunk) {
-      const triage = call.byId.get(row.id);
-      if (triage && triage.classified !== false) {
-        answers.set(row.id, triage);
-        ledger.markDone(row.id, now);
-        result.deepseekAnswered += 1;
-      } else {
-        // Item 6b: an unanswered row used to stay "trying" forever with no
-        // attempt recorded, so the retry cap never bit and the row came back
-        // every pass. Count the attempt like any other empty reply.
-        ledger.markFailed(row.id, now);
-        result.waiting += 1;
-      }
-    }
-    // The batch reply carries no usage numbers, so the reservation stands as
-    // the charge (it is an estimate above the measured batch cost).
-    budget.settle(reservation, call.ok ? estimate : 0);
-  });
+interface PassContext {
+  env: Env;
+  now: number;
+  doFetch: typeof fetch;
+  sleep?: Sleeper;
+  mem?: MemInfo | null;
+  ledger: TriageLedger;
+  health: LaneHealth;
+  budget: BudgetGuard;
+  result: LaneResult;
+  /** No new cloud call starts after this moment. */
+  deadline: number;
 }
 
-export { ledgerPathFor, budgetPathFor };
+/** The local lane: one bounded burst on the graphics card (memory gate, time cap), then an explicit unload. */
+async function localLane(rows: LaneRow[], ctx: PassContext): Promise<void> {
+  const { env, doFetch, result, health, now } = ctx;
+  const stop = (failure: LaneFailure): void => {
+    result.local.failure = failure;
+    health.fail("local", failure, now);
+  };
+  if (health.resting("local", now)) {
+    result.local.failure = health.get("local").failure;
+    return;
+  }
+  const gate = ramGate(okkinRamLimitPct(env), ctx.mem === undefined ? readMemInfo() : ctx.mem);
+  if (!gate.ok) return stop({ kind: "memory", detail: `${gate.usedPct}% used, limit ${gate.limitPct}%` });
+  const models = await laneModels(env, doFetch);
+  if (!models.up) return stop({ kind: "unreachable" });
+  const model = pickLaneModel(models.models, env);
+  if (!model) return stop({ kind: "no-model" });
+  try {
+    const run = await runLaneBatches(rows, { env, doFetch, sleep: ctx.sleep, model, now: () => Date.now(), deadlineMs: Date.now() + okkinPassBudgetMs(env) });
+    result.local = { ran: true, model, failure: run.failure, calls: run.calls };
+    result.sortedLocally += run.decisions.size;
+    for (const [id, decision] of run.decisions) result.answers.set(id, laneAsTriage(decision));
+    if (run.failure) health.fail("local", run.failure, now);
+    else health.ok("local", now);
+  } finally {
+    await unloadModel(model, env, doFetch);
+  }
+}
+
+/** Smaller batches one pass may make out of a batch that got no usable reply. */
+const MAX_SPLITS = 12;
+
+/** DeepSeek: one call at a time (DEEPSEEK_LANE_CONCURRENCY), stopped by the first failure, the budget or the clock. */
+async function cloudLane(offered: LaneRow[], ctx: PassContext, flush: boolean): Promise<void> {
+  const { env, now, doFetch, ledger, budget, result, health } = ctx;
+  // The only way to the cloud call below, and nothing private gets past it.
+  const rows = offered.filter((row) => !holdsPrivateDetail(row.title, row.outlet));
+  if (health.resting("cloud", now)) {
+    result.cloud.failure = health.get("cloud").failure;
+    return;
+  }
+  const size = deepseekLaneBatchSize(env);
+  const queue: LaneRow[][] = [];
+  for (let index = 0; index < rows.length; index += size) {
+    const batch = rows.slice(index, index + size);
+    if (flush || batch.length === size) queue.push(batch);
+  }
+  let splits = 0;
+  /** Headlines asked about alone without a readable answer. */
+  const odd: string[] = [];
+  let stop = false;
+  const work = async (): Promise<void> => {
+    while (!stop && queue.length > 0 && Date.now() < ctx.deadline) {
+      const batch = queue.shift()!;
+      const ceiling = deepseekCeilingUsd(batch, env);
+      const reservation = budget.reserve(ceiling, now);
+      if (!reservation) {
+        result.cloud.budgetSpent = true;
+        stop = true;
+        break;
+      }
+      result.cloud.ran = true;
+      result.cloud.calls += 1;
+      const reply = await deepseekBatch(batch, env, doFetch);
+      // A call that may have been billed without an answer keeps its reservation.
+      budget.settle(reservation, reply.costUsd ?? ceiling);
+      if (reply.kind === "down") {
+        // The lane is down, not these rows: they wait, and no try is counted.
+        result.cloud.failure = reply.failure;
+        health.fail("cloud", reply.failure, now);
+        if (reply.local?.size) {
+          // Jev's local model answered in its place. The labels stand, under its name.
+          for (const [id, triage] of reply.local) result.answers.set(id, triage);
+          result.sortedLocally += reply.local.size;
+          health.ok("local", now);
+        }
+        stop = true;
+        break;
+      }
+      if (reply.kind === "answers") {
+        if (!stop) health.ok("cloud", now);
+        for (const row of batch) {
+          const triage = reply.byId.get(row.id);
+          // A good reply that skipped this row: that is about the row.
+          if (!triage) ledger.markFailed(row.id, now);
+          else {
+            result.answers.set(row.id, triage);
+            result.cloudAnswered += 1;
+          }
+        }
+        continue;
+      }
+      if (batch.length === 1) {
+        // Down to the one headline that causes it. A refusal will not change, so it
+        // keeps its word-rule label for good; anything else counts one try.
+        if (reply.why === "refusal") ledger.markRefused(batch[0]!.id, now);
+        else odd.push(batch[0]!.id);
+        continue;
+      }
+      if (splits >= MAX_SPLITS) {
+        // Not one odd headline but every reply: stop paying for them.
+        result.cloud.failure = { kind: "bad-reply", detail: reply.why };
+        health.fail("cloud", result.cloud.failure, now);
+        stop = true;
+        break;
+      }
+      splits += 1;
+      const half = Math.ceil(batch.length / 2);
+      queue.unshift(batch.slice(0, half), batch.slice(half));
+    }
+  };
+  await Promise.all(Array.from({ length: deepseekLaneConcurrency(env) }, work));
+  // When every reply is unreadable the lane is at fault, not these headlines.
+  if (result.cloud.failure?.kind !== "bad-reply") for (const id of odd) ledger.markFailed(id, now);
+  result.cloud.spentTodayUsd = budget.snapshot(now).spentUsd;
+}

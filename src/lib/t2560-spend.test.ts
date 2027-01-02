@@ -17,10 +17,10 @@ import { passIntervalMs } from "@/lib/triage-lane-config";
  */
 describe("geo-t2560 triage cadence keeps a new row inside the p95 guard", () => {
   it("a pass starts at a fixed cadence, never driven by how many rows are new", () => {
-    expect(passIntervalMs({ TRIAGE_PASS_INTERVAL_MS: "900000" })).toBe(240_000);
+    expect(passIntervalMs({ TRIAGE_PASS_INTERVAL_MS: "900000" })).toBe(900_000);
     expect(passIntervalMs({ TRIAGE_PASS_INTERVAL_MS: "60000" })).toBe(60_000);
-    // A caller cannot stretch the interval past the clamp (freshness first).
-    expect(passIntervalMs({ TRIAGE_PASS_INTERVAL_MS: "3600000" })).toBeLessThanOrEqual(4 * 60_000);
+    // t2799u: 1-3 h is fine, all day is not: the clamp is 3 h.
+    expect(passIntervalMs({ TRIAGE_PASS_INTERVAL_MS: "86400000" })).toBeLessThanOrEqual(3 * 3_600_000);
   });
 
   it("keeps the default pass interval inside the 5-minute p95 run guard", () => {
@@ -28,9 +28,10 @@ describe("geo-t2560 triage cadence keeps a new row inside the p95 guard", () => 
     // pass waits one interval (the scheduler subtracts 1 min of slack) plus
     // one poll cycle, and has to fit the 5-minute run. The default was 15 min:
     // 15:00 - 1:00 + 2:00 = 16:00 at 8 new rows/min.
+    // t2799u: the owner traded freshness for a cool GPU: one bounded pass every 2 h.
     const worstWaitMs = passIntervalMs({}) - 60_000 + 120_000;
-    expect(worstWaitMs).toBeLessThanOrEqual(5 * 60_000);
-    expect(passIntervalMs({})).toBe(4 * 60_000);
+    expect(worstWaitMs).toBeLessThanOrEqual(3 * 3_600_000 + 120_000);
+    expect(passIntervalMs({})).toBe(2 * 3_600_000);
   });
 });
 

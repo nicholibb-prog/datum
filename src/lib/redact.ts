@@ -14,7 +14,7 @@ const SECRET_PARAM = new RegExp(`^(?:${SECRET_NAMES})$`, "i");
 const SECRET_IN_QUERY = new RegExp(`([?&](?:${SECRET_NAMES})=)[^&#\\s]*`, "gi");
 const URL_IN_TEXT = /https?:\/\/[^\s"'<>`]+/gi;
 const BEARER = /(\b(?:bearer|basic)\s+)[A-Za-z0-9._~+/-]{6,}=*/gi;
-const AUTH_HEADER = /(\b(?:x-[\w-]*token|authorization|proxy-authorization|cookie)\b\s*[:=]\s*)\S+/gi;
+const AUTH_HEADER = /(\b(?:x-[\w-]*(?:token|key)|authorization|proxy-authorization|cookie)\b\s*[:=]\s*)\S+/gi;
 
 export const MASK = "***";
 

@@ -1,6 +1,6 @@
-# Datum — one-shot build contract
+# What Datum promises
 
-Build a personal geopolitical desk. One Next.js app. No database, no account system, no model call on the refresh path. The operator reads the items and decides what they mean. The software does not.
+A personal geopolitical desk. One Next.js app. No database, no account system, and no model call before a headline is shown. The operator reads the items and decides what they mean. The software does not.
 
 ## Screen
 
@@ -15,7 +15,7 @@ Build a personal geopolitical desk. One Next.js app. No database, no account sys
 
 - Store title, link, and time. Do not store feed descriptions or article bodies.
 - Do not rewrite or translate headlines.
-- Do not score tone, Goldstein, trust, or politics. Do not color an outlet by class. Do not sort state outlets last. Do not hide any listed source.
+- Do not score tone, Goldstein, trust, or politics. A model label (see Sorting by model) is not a score, and it names who gave it. Do not color an outlet by class. Do not sort state outlets last. Do not hide any listed source.
 - Corroboration copy is “Reported by N outlets” or “Single listed source”. Never “confirmed”.
 - A country highlight means the title named that country. A dot means a city-level GDELT match whose place token is in the title, or a dataset coordinate. A missing dot is a valid result.
 - The Kushner desk is the public name plus Abraham Accords, Affinity Partners, envoy, or the diplomatic terms in `src/lib/desks.ts`. No family, no addresses, no private life.
@@ -29,31 +29,36 @@ Title rules and the official / two-domain / dataset gate are in `src/lib/must-se
 
 This section is the only thing on the browser-visible refresh path. It is synchronous by contract: a request goes out, a response or a named failure comes back, the item list is updated. Nothing here waits on a model, a queue, or another process.
 
-- Server memory only. The process polls due feeds about once a minute whether or not a browser is open. Client polls `GET /api/events` every 15 seconds with `cache: no-store`.
-- Upstream RSS about every 10 minutes, official feeds every 30 minutes, MOFA every 6 hours, USGS and GDELT every 15 minutes. One request at a time per host. Send `If-None-Match` when you have it. On 429 or 403, back off that host.
+- Headlines live in server memory. The process reads due feeds whether or not a browser is open. An open page asks `GET /api/events` every 15 seconds and gets an empty "nothing new" answer while nothing it shows has changed.
+- Wires, broadcasters and quake feeds are read about every minute, all others at least every two minutes (`src/lib/freshness.ts`), and the GDELT place index every 15 minutes. One request at a time per host. An unchanged feed answers with an empty 304. On 429 or 403, back off that host.
+- Goal: 95 of 100 headlines appear within 20 minutes of the source publishing them (`P95_GOAL_MS` in `src/lib/lag-math.ts`).
+- No address is read twice (`src/lib/feeds-free.test.ts`).
 - A failed feed keeps its last items and is named in the source list. Never invent a headline to fill a gap.
 - Cap after the window filter. The cap is volume, not importance, except that must-see cards are kept ahead of ordinary ones so the seal stays visible.
-- The poll path never calls a model and never blocks on the triage sidecar. If the sidecar is down, late, or slow, the feeds poll and the rail renders exactly as it would without it.
+- Reading feeds never waits for a model. If the models are down, late or slow, the page is exactly as it would be without them, minus the labels.
 
-## Triage sidecar (asynchronous, optional)
+## Sorting by model (optional)
 
-Okkin and DeepSeek triage is a separate background process that consumes what the refresh path already stored. It must not move onto the refresh path.
+Every headline gets a label from word rules at once. A model may add its own label later, in the background.
 
-- Input is stored items only: title, link, time. The sidecar writes its own outputs (lane state, verdicts, ledger rows) beside the app, never into the feed poll loop.
-- The refresh path does not wait for a triage result. An item appears in the rail as soon as its feed said so; triage may annotate it later or never.
-- A sidecar failure is recorded and retried on its own schedule (see `ops/` and the per-source budget). It is reported as a triage failure, not as a feed failure, and it never marks the desk stale.
-- Turning the sidecar off leaves the desk fully working. Its outputs are an overlay, not a source of items.
-
+- DeepSeek does the sorting, asked through the Jev Command Center on this computer (`src/lib/deepseek-lane.ts`), which holds the key. A local model through Ollama is the stand-in, or does all of it when chosen.
+- A model sees the title and the outlet of a headline, nothing else. Titles are fenced and treated as data.
+- Only headlines from the list, Must see headlines, and ones from the last day that the word rules could not place are asked about, each once. Labels are kept in `data/triage-ledger.jsonl`, so a restart neither loses them nor asks again.
+- A call waits for a full batch of 25, or for two hours. With nothing new there is no call.
+- The label is shown on the headline with the name of the model that really answered, also when Jev hands a call to its local model, and its reason on the headline's page. It never hides, moves or seals a headline the word rules placed. A model's "yes" can bring back one they could not place.
+- Titles with contact details or a private person's details never go to DeepSeek (`src/lib/privacy-gate.ts`).
+- Money: before each call the most it can cost is held against the daily limit, and afterwards the real usage is booked. Over the limit there is no call.
+- One failure stops the model, not the headlines: it rests from 2 up to 30 minutes and is tested with one call. An outage never uses up a headline's tries. The page, `npm run triage -- status` and `/api/triage/status` say what is wrong in plain words.
 
 ## Security
 
 - No third-party scripts, fonts from a CDN, or tile servers. `next/font` is self-hosted.
-- Security headers in `next.config.ts`. External links are `rel="noopener noreferrer"` and http(s) only.
+- Security headers in `src/lib/security-headers.ts`, the script policy in `src/lib/csp.ts`. External links are `rel="noopener noreferrer"` and http(s) only.
 - Titles are stripped of tags and rendered as text.
-- `DASH_TOKEN`, when set, is required as an httpOnly cookie or `x-datum-token`. Unset means local open access. Say that in the README.
+- `DASH_TOKEN`, when set, is required as an httpOnly cookie or `x-datum-token`. Unset means anyone on this computer can open the page.
 
 ## Done when
 
-- `npm test` passes the rule, dedupe, and pin files.
+- `npm run typecheck`, `npm run lint`, `npm run coverage`, `npm run build` and `npm run test:e2e:all` pass.
 - A cold `GET /api/events` returns real titles from the live feeds or a named feed error, with `stale: true` only when nothing answered.
-- The globe rotates, a country opens a shell, Escape closes it, and the rail updates without a reload.
+- The globe turns, a country opens a shell, Escape closes it, and the list updates without a reload.

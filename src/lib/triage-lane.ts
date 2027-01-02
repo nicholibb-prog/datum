@@ -1,19 +1,12 @@
 /**
- * t2548: the first-pass sort. Every new row is sorted once by the free local
- * Ollama model ("Okkin") and gets exactly one lane verdict:
- *
- *   drop       not geopolitical, or not new (same story as an earlier row)
- *   deepseek   escalate | important | ambiguous -> DeepSeek Flash (batched)
- *   done       anything else: sorted locally, the desk is done with it
- *
- * The model is asked for ONE short token per row so one small call sorts many
- * rows at once (batches of OKKIN_BATCH_SIZE with a cool-down between them,
- * think off, num_ctx 2048, short keep_alive). Parsing is tolerant: a reply
- * that only names the interesting ids still sorts every other row "other".
+ * The six labels a model may give a headline, and the local model's side of the
+ * exchange: many rows per call, one short token per row, and a parser that
+ * tolerates what a small model does to JSON.
  */
-import type { Triage } from "@/lib/okkin";
+import type { Triage } from "@/lib/types";
 
-export type OkkinLane = "escalate" | "important" | "ambiguous" | "other" | "local" | "duplicate";
+export const LANE_LABELS = ["escalate", "important", "ambiguous", "other", "local", "duplicate"] as const;
+export type OkkinLane = (typeof LANE_LABELS)[number];
 
 export interface LaneRow {
   id: string;
@@ -24,15 +17,7 @@ export interface LaneRow {
 export interface LaneDecision {
   id: string;
   lane: OkkinLane;
-  /** True when the row goes to DeepSeek Flash. */
-  escalate: boolean;
   summary: string;
-}
-
-export const LANES: OkkinLane[] = ["escalate", "important", "ambiguous", "other", "local", "duplicate"];
-
-export function isEscalation(lane: OkkinLane): boolean {
-  return lane === "escalate" || lane === "important" || lane === "ambiguous";
 }
 
 export function lanePrompt(rows: LaneRow[]): string {
@@ -158,20 +143,20 @@ export function parseLaneReply(content: string, rows: LaneRow[]): Map<string, La
     out.set(row.id, {
       id: row.id,
       lane,
-      escalate: isEscalation(lane),
       summary: summary.replace(/\s+/g, " ").trim().slice(0, 160),
     });
   });
   return out;
 }
 
-/** A lane decision as the desk's Triage shape (kept: nothing is dropped). */
-export function laneAsTriage(decision: LaneDecision): Triage {
+/** The label as the desk keeps it. "Unclear" and "repeat" say nothing about whether it is world news. */
+export function laneAsTriage(decision: Pick<LaneDecision, "lane" | "summary">, by: "deepseek" | "local" = "local"): Triage {
   return {
-    geo: decision.lane === "local" ? "no" : "yes",
+    geo: decision.lane === "local" ? "no" : decision.lane === "ambiguous" || decision.lane === "duplicate" ? "unknown" : "yes",
     category: decision.lane,
     countries: [],
     summary: decision.summary || decision.lane,
     classified: true,
+    classifiedBy: by,
   };
 }

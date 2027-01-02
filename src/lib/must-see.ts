@@ -30,7 +30,10 @@ const EXPORT_VERB = /\b(restricts|restricted|ban|controls|rule)\b/i;
 const HALT =
   /\b(circuit breaker|trading halt|trading suspended|suspends trading)\b/i;
 const HALT_SCOPE = /\b(stock exchange|bourse|market-wide|all trading)\b/i;
-const DISASTER = /\b(earthquake|tsunami|cyclone|hurricane|typhoon)\b/i;
+// Same hazard vocabulary the rule classifier uses (classify.ts): a flood,
+// wildfire, volcano, landslide or drought that kills people is as material as a
+// quake, and GDACS carries all of them on the physical feeds.
+const DISASTER = /\b(earthquake|tsunami|cyclone|hurricane|typhoon|flood|wildfire|volcano|landslide|drought)\b/i;
 const EVAC =
   /\b(ordered departure|authori[sz]ed departure|do not travel|level 4)\b|\bembassy\b.{0,30}\b(closed|suspends operations|evacuation)\b/i;
 

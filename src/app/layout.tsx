@@ -2,7 +2,6 @@ import type { ReactNode } from "react";
 import type { Metadata } from "next";
 import { Cormorant_Garamond, Source_Sans_3 } from "next/font/google";
 
-import { TooltipProvider } from "@/components/ui/tooltip";
 import "./globals.css";
 
 const display = Cormorant_Garamond({
@@ -27,7 +26,13 @@ export default function RootLayout({ children }: { children: ReactNode }) {
   return (
     <html lang="en" className={`${display.variable} ${body.variable} dark h-full antialiased`}>
       <body className="min-h-full">
-        <TooltipProvider>{children}</TooltipProvider>
+        {/* R05: first Tab stop. The rail is the desk's reading surface; the
+            globe and masthead are optional context. It stays hidden until
+            focused, then lands on <aside id="rail" tabIndex={-1}>. */}
+        <a className="skip-link" href="#rail">
+          Skip to the rail
+        </a>
+        {children}
       </body>
     </html>
   );

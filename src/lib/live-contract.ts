@@ -1,7 +1,7 @@
 import type { GeoEvent, Snapshot } from "@/lib/types";
 
 /**
- * The rail target Nick asked for: at least 100 verified items per day. A floor,
+ * The rail target: at least 100 verified items per day. A floor,
  * not a cap: the rail carries every anchored 24 h row above this number.
  */
 export const RAIL_TARGET_PER_DAY = 100;
@@ -61,10 +61,21 @@ export function railProgress(events: GeoEvent[], now: number, windowMs = RAIL_WI
   };
 }
 
+/**
+ * Every headline of the last day the page holds: the listed rows, then the ones
+ * past the list's limit. A desk or a title filter searches these, or it would say
+ * "zero rows" about rows that are there.
+ */
+export function lastDayRows(events: GeoEvent[], depth: GeoEvent[], now: number): GeoEvent[] {
+  const listed = new Set(events.map((event) => event.id));
+  return [...events, ...depth.filter((event) => event.layer === "political" && !listed.has(event.id) && stampOf(event.seenAt) >= now - RAIL_WINDOW_MS)];
+}
+
 /** One line for the rail head. Short enough for a 375 px column. */
-export function railProgressLine(progress: RailProgress): string {
+export function railProgressLine(progress: RailProgress, held = progress.perDay): string {
   const tail = progress.met ? "target met" : `${progress.target - progress.perDay} short of ${progress.target}/day`;
-  return `${progress.perDay} last 24h · ${tail}`;
+  const count = held > progress.perDay ? `${progress.perDay} of ${held}` : `${progress.perDay}`;
+  return `${count} last 24h · ${tail}`;
 }
 
 /** True when the API answered with a shaped snapshot a client can render. */
@@ -76,6 +87,10 @@ export function looksLikeSnapshot(value: unknown): value is Snapshot {
     Array.isArray(candidate.depth) &&
     Array.isArray(candidate.feeds) &&
     typeof candidate.revision === "string" &&
+    // The rail renders these two as stale/partial copy, so a truthy string or
+    // a missing flag must not pass as a shaped snapshot.
+    typeof candidate.stale === "boolean" &&
+    typeof candidate.partial === "boolean" &&
     (candidate.phase === "fetching" || candidate.phase === "settled")
   );
 }

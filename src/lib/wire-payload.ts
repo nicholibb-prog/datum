@@ -29,10 +29,6 @@ export function wirePayload(snap: Snapshot): Partial<Snapshot> {
     ledger: { ...snap.ledger, records: [] },
   };
   delete payload.deskOf;
-  // B5/83: `summaries` is keyed by event id and no component reads it (each
-  // event carries its own). It is one string per row on every poll; drop it
-  // from the wire, keep it on the server snapshot.
-  delete payload.summaries;
   return payload;
 }
 

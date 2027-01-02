@@ -8,6 +8,7 @@
  *   - batches run one at a time with a cool-down between them;
  *   - no request leaves the loopback.
  */
+import type { LaneFailure } from "@/lib/lane-health";
 import { isLocalRequest, resolveOllamaOrigin } from "@/lib/okkin";
 import { lanePrompt, parseLaneReply, type LaneDecision, type LaneRow } from "@/lib/triage-lane";
 import { geoBatchTimeoutMs, okkinLaneBatchSize, okkinLaneCooldownMs, okkinKeepAlive, okkinNumCtx, okkinNumPredict } from "@/lib/triage-lane-config";
@@ -107,9 +108,31 @@ export async function laneModels(env: Env = process.env, doFetch: typeof fetch =
   }
 }
 
+/**
+ * t2799u: free the GPU the moment a local pass ends. Ollama unloads a model
+ * when it is sent keep_alive 0 with no prompt; a failure here is harmless (the
+ * short per-batch keep_alive unloads it a few seconds later anyway).
+ */
+export async function unloadModel(model: string, env: Env = process.env, doFetch: typeof fetch = fetch): Promise<boolean> {
+  try {
+    const url = `${resolveOllamaOrigin(env)}/api/generate`;
+    if (!model || !isLocalRequest(url)) return false;
+    const response = await doFetch(url, {
+      method: "POST",
+      headers: { accept: "application/json", "content-type": "application/json" },
+      body: JSON.stringify({ model, prompt: "", keep_alive: 0, stream: false }),
+      redirect: "error",
+      signal: AbortSignal.timeout(5_000),
+    });
+    return response.ok;
+  } catch {
+    return false;
+  }
+}
+
 export type LaneBatchResult =
   | { ok: true; decisions: Map<string, LaneDecision>; tookMs: number }
-  | { ok: false; error: string };
+  | { ok: false; failure: LaneFailure };
 
 /** One batched sort. Never throws: a dead model is `ok: false` (rows wait). */
 export async function laneBatch(
@@ -124,10 +147,10 @@ export async function laneBatch(
   let request: ReturnType<typeof laneRequest>;
   try {
     request = laneRequest(model, lanePrompt(rows), env);
-  } catch (error) {
-    return { ok: false, error: error instanceof Error ? error.message : "bad Ollama host" };
+  } catch {
+    return { ok: false, failure: { kind: "unreachable", detail: "OLLAMA_HOST is not this machine" } };
   }
-  if (!isLocalRequest(request.url)) return { ok: false, error: "the Okkin lane only talks to a local Ollama" };
+  if (!isLocalRequest(request.url)) return { ok: false, failure: { kind: "unreachable", detail: "OLLAMA_HOST is not this machine" } };
   try {
     const response = await doFetch(request.url, {
       method: "POST",
@@ -136,22 +159,23 @@ export async function laneBatch(
       redirect: "error",
       signal: AbortSignal.timeout(timeoutMs),
     });
-    if (!response.ok) return { ok: false, error: `Ollama ${response.status}` };
+    if (!response.ok) return { ok: false, failure: { kind: "overloaded", detail: `Ollama HTTP ${response.status}` } };
     const payload = (await response.json()) as { response?: unknown };
     const text = typeof payload.response === "string" ? payload.response : "";
     const decisions = parseLaneReply(text, rows);
-    if (decisions.size === 0) return { ok: false, error: "unparsable lane reply" };
+    if (decisions.size === 0) return { ok: false, failure: { kind: "bad-reply", detail: `model ${model}` } };
     return { ok: true, decisions, tookMs: Math.max(1, Date.now() - started) };
   } catch (error) {
     const timedOut = error instanceof Error && error.name === "TimeoutError";
-    return { ok: false, error: timedOut ? "Ollama timeout" : "Ollama is not running at 127.0.0.1:11434" };
+    return { ok: false, failure: { kind: timedOut ? "timeout" : "unreachable" } };
   }
 }
 
 export interface LaneRun {
   ok: boolean;
   model: string | null;
-  error: string | null;
+  /** Why the lane stopped, when it did. */
+  failure: LaneFailure | null;
   ran: number;
   decisions: Map<string, LaneDecision>;
   /** Ids in batches that failed: they wait for the next pass (never dropped). */
@@ -183,7 +207,7 @@ export async function runLaneBatches(
   let failedBatches = 0;
   let calls = 0;
   if (!options.model) {
-    return { ok: false, model: null, error: "Okkin is down (no model answered at 127.0.0.1:11434)", ran: 0, decisions, failed: rows.map((row) => row.id), failedBatches, calls, tookMs: 1 };
+    return { ok: false, model: null, failure: { kind: "no-model" }, ran: 0, decisions, failed: rows.map((row) => row.id), failedBatches, calls, tookMs: 1 };
   }
   for (let offset = 0; offset < rows.length; offset += size) {
     if (options.deadlineMs !== undefined && now() >= options.deadlineMs) {
@@ -197,9 +221,9 @@ export async function runLaneBatches(
     if (!result.ok) {
       failed.push(...rows.slice(offset).map((row) => row.id));
       failedBatches += 1;
-      return { ok: false, model: options.model, error: result.error, ran: decisions.size, decisions, failed, failedBatches, calls, tookMs: Math.max(1, now() - started) };
+      return { ok: false, model: options.model, failure: result.failure, ran: decisions.size, decisions, failed, failedBatches, calls, tookMs: Math.max(1, now() - started) };
     }
     for (const [id, decision] of result.decisions) decisions.set(id, decision);
   }
-  return { ok: failed.length === 0, model: options.model, error: null, ran: decisions.size, decisions, failed, failedBatches, calls, tookMs: Math.max(1, now() - started) };
+  return { ok: failed.length === 0, model: options.model, failure: null, ran: decisions.size, decisions, failed, failedBatches, calls, tookMs: Math.max(1, now() - started) };
 }

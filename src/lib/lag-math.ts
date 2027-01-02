@@ -59,7 +59,7 @@ export interface FreshnessReport {
 
 export const LAG_30M_MS = 30 * 60_000;
 export const LAG_24H_MS = 24 * 60 * 60_000;
-/** t2456u: Nick's goal is p95 under 20 minutes (was 5 min until t2456u). */
+/** t2456u: the owner's goal is p95 under 20 minutes (was 5 min until t2456u). */
 export const P95_GOAL_MS = 20 * 60_000;
 /** Beyond this publish-to-shown lag a row is first-poll backlog, not fresh news. */
 export const BACKLOG_MS = 30 * 60_000;
@@ -67,7 +67,7 @@ export const BACKLOG_MS = 30 * 60_000;
  * geo-p95: how long a row our own poll fetched may count. A live feed re-serves
  * a page for minutes without a new stamp (NPR 60-90 min), and a slow feed's
  * page is all older than any cutoff. The rows this desk can actually make fast
- * wait on the 1-2 min poll and the 4 min pass, so three hours of own-poll wait
+ * wait on the 1-2 min poll, so three hours of own-poll wait
  * is counted and anything past it is history the graph handed us in bulk.
  */
 export const OWN_POLL_MS = 3 * 60 * 60_000;

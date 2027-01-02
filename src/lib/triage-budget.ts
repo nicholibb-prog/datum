@@ -1,10 +1,10 @@
 /**
- * t2548: the hard daily DeepSeek budget guard.
+ * The hard daily budget for DeepSeek.
  *
  * One append-only JSON-lines file of {ev:"reserve",id,day,usd} and
  * {ev:"settle",id,day,usd} records. The day is the Mountain Time calendar day
- * (America/Denver, DST aware). Every batch reserves its estimated cost before
- * the call and settles the real cost after; a reservation that is never
+ * (America/Denver, DST aware). Every call reserves the most it can cost before
+ * it is sent and settles what it did cost after; a reservation that is never
  * settled (crash, restart) still counts, so a restart can never re-open the
  * budget. When reserved >= budget the lane pauses; the next MT day re-opens it
  * and rows wait in the meantime (never dropped).
@@ -40,7 +40,7 @@ export function mtDay(at: number = Date.now()): string {
 }
 
 export function roundUsd(value: number): number {
-  return Math.round(value * 1e4) / 1e4;
+  return Math.round(value * 1e6) / 1e6;
 }
 
 export class BudgetGuard {

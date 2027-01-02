@@ -11,4 +11,28 @@ process.env.TRIAGE_LEDGER_FILE = join(tmpdir(), `datum-triage-test-${process.pid
 // Item 204: `journal()` appends a line per pass; tests used to append to the
 // live data/datum-journal.jsonl and pollute the before/after measurement.
 process.env.DATUM_JOURNAL_FILE = join(tmpdir(), `datum-journal-test-${process.pid}.jsonl`);
-export default defineConfig({ test: { environment: "node", include: ["src/**/*.test.ts"] }, resolve: { alias: { "@/": fileURLToPath(new URL("./src", import.meta.url)) + "/" } } });
+export default defineConfig({
+  resolve: { alias: { "@/": fileURLToPath(new URL("./src", import.meta.url)) + "/" } },
+  test: {
+    environment: "node",
+    // R10: component interaction tests are .tsx; R01 owns the coverage block.
+    include: ["src/**/*.test.ts", "src/**/*.test.tsx"],
+    setupFiles: ["src/test/no-network.ts"],
+    // `npm run coverage` (and CI) fail when coverage drops. The floors sit just
+    // under the measured numbers (December 2026: lines 92.9, branches 87.4,
+    // functions 93.8). The files listed one by one carry the desk's promises.
+    coverage: {
+      provider: "v8",
+      reporter: ["text", "json-summary", "lcov"],
+      reportsDirectory: "coverage",
+      include: ["src/**"],
+      exclude: ["src/**/*.test.ts", "src/**/*.test.tsx", "src/test/**", "src/lib/seed-fixture.ts"],
+      thresholds: {
+        lines: 92,
+        statements: 92,
+        functions: 92,
+        branches: 86,
+      },
+    },
+  },
+});

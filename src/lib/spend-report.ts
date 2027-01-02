@@ -1,5 +1,5 @@
 /**
- * geo-t2560: DeepSeek spend for the MT day, read from the one ledger the
+ * What DeepSeek cost today, read from the one ledger the
  * budget guard writes (`data/triage-budget.jsonl`). The desk shows the same
  * number the guard enforces, so "under the cap" is checkable from outside.
  *
@@ -64,7 +64,3 @@ export function spendReport(now = Date.now(), env: Record<string, string | undef
   };
 }
 
-/** The ledger path the reporter reads (tests point DATUM_DIR at a scratch dir). */
-export function spendLedgerPath(env: Record<string, string | undefined> = process.env): string {
-  return budgetPathFor(env);
-}

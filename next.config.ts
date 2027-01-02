@@ -1,8 +1,12 @@
 import type { NextConfig } from "next";
 
+import { securityHeaders } from "./src/lib/security-headers";
+
 const isDev = process.env.NODE_ENV === "development";
 
 const nextConfig: NextConfig = {
+  // G17: Next advertises its version in `X-Powered-By`. Nothing needs it.
+  poweredByHeader: false,
   // Item 172: the CSP is built per request in `src/proxy.ts`, because it now
   // carries a nonce. A second policy here would be intersected by the browser
   // and would silently drop the nonce sources.
@@ -26,12 +30,7 @@ const nextConfig: NextConfig = {
     return [
       {
         source: "/:path*",
-        headers: [
-          { key: "X-Content-Type-Options", value: "nosniff" },
-          { key: "Referrer-Policy", value: "strict-origin-when-cross-origin" },
-          ...(isDev ? [] : [{ key: "X-Frame-Options", value: "DENY" }]),
-          { key: "Permissions-Policy", value: "camera=(), microphone=(), geolocation=()" },
-        ],
+        headers: securityHeaders(isDev),
       },
     ];
   },

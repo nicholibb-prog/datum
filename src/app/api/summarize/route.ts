@@ -48,6 +48,14 @@ export function headlinePrompt(title: string): string {
   ].join("\n");
 }
 
+/**
+ * Item 75 follow-up: the budget grants one model call at a time, so a hung
+ * Ollama used to hold the only slot forever and every retry read "busy". The
+ * caller gets a named failure it can retry; the slot is handed back at the
+ * timeout so the desk is never wedged on a model that never answers.
+ */
+export const SUMMARY_TIMEOUT_MS = 45_000;
+
 export async function POST(request: Request) {
   const port = new URL(request.url).port || "80";
   // Item 174: same rule as /api/session -- require fetch metadata once an auth
@@ -66,14 +74,28 @@ export async function POST(request: Request) {
       { status: 429, headers: { "retry-after": String(grant.retryAfterSec) } },
     );
   }
+  let timer: ReturnType<typeof setTimeout> | undefined;
   try {
-    const body = (await request.json().catch(() => null)) as { title?: string } | null;
-    const title = headlineData(body?.title);
+    const body = (await request.json().catch(() => null)) as { title?: unknown } | null;
+    // Only a string is a headline. An object used to be stringified to
+    // "[object Object]" and spent a model call on it.
+    const title = typeof body?.title === "string" ? headlineData(body.title) : "";
     if (!title) return Response.json({ error: "A headline is required." }, { status: 400 });
-    const result = await summarizeLocal(headlinePrompt(title));
+    const call = summarizeLocal(headlinePrompt(title));
+    const timed = new Promise<null>((resolve) => {
+      timer = setTimeout(() => resolve(null), SUMMARY_TIMEOUT_MS);
+    });
+    const result = await Promise.race([call, timed]);
+    if (result === null) {
+      return Response.json(
+        { error: "The local summarizer is taking too long. The feed is unaffected." },
+        { status: 504, headers: { "retry-after": "5" } },
+      );
+    }
     if (!result.ok) return Response.json({ error: result.error }, { status: 503 });
     return Response.json({ text: result.text });
   } finally {
+    if (timer) clearTimeout(timer);
     grant.release();
   }
 }

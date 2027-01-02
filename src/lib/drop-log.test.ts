@@ -1,7 +1,6 @@
 import { describe, expect, it } from "vitest";
 
 import { buildDesk, resetPermanent } from "@/lib/assemble";
-import { classifyBulk } from "@/lib/okkin";
 import { FEEDS } from "@/lib/feeds";
 import type { RawItem } from "@/lib/types";
 
@@ -23,6 +22,14 @@ function row(partial: Partial<RawItem> & Pick<RawItem, "title" | "url">): RawIte
     ...partial,
   };
 }
+
+/** Distinct outlets for the long tail (SPEC.md has no per-outlet ceiling). */
+const GRID_OUTLETS = [
+  "BBC News", "The Guardian", "Euronews", "Al Jazeera", "France 24",
+  "Deutsche Welle", "NPR", "The Japan Times", "The Moscow Times", "TASS",
+  "Anadolu", "Ukrinform", "Ukrainska Pravda", "Arab News", "Middle East Eye",
+  "Al-Monitor", "The Jerusalem Post", "Africanews", "Balkan Insight", "Le Monde",
+];
 
 /** A realistic mix: duplicates by URL, near-title dupes, non-geo, physical, long tail. */
 function fixture(): RawItem[] {
@@ -57,6 +64,7 @@ function fixture(): RawItem[] {
   for (let index = 0; index < 140; index += 1) {
     rows.push(
       row({
+        outlet: GRID_OUTLETS[index % GRID_OUTLETS.length]!,
         title: `Kyiv reports Russian drone attack on grid site ${index + 1}`,
         url: `https://www.bbc.co.uk/news/grid-${index + 1}`,
         seenAt: new Date(NOW - (index + 1) * 60_000).toISOString(),
@@ -93,9 +101,16 @@ describe("drop ledger: ingest = shown + duplicate + rejected(reason)", () => {
     const rejected = desk.ledger.records.filter((entry) => entry.detail === "rejected");
     expect(rejected.map((entry) => entry.title).sort()).toEqual(["Sourdough bread recipe that never fails", "Sri Lanka cricket team wins the Asia Cup final"]);
     expect(rejected.every((entry) => entry.reason === "not_geopolitical")).toBe(true);
-    // No ceiling: all 140 Ukrainian rows are shown.
+    // SPEC.md: the desk still accounts for every shown row, but the rail
+    // is capped at 100 political rows; the rest stay in the depth shells.
     expect(desk.ledger.shown).toBe(raw.length - desk.ledger.duplicates - desk.ledger.rejected);
-    expect(desk.rail.filter((event) => event.title.includes("grid site")).length).toBe(140);
+    const railPolitical = desk.rail.filter((event) => event.layer === "political");
+    expect(railPolitical).toHaveLength(100);
+    expect(desk.rail.some((event) => event.title.includes("grid site 1"))).toBe(true);
+    expect(desk.rail.some((event) => event.title.includes("grid site 140"))).toBe(false);
+    expect(desk.ledger.rail.cap).toBe(100);
+    expect(desk.ledger.rail.kept).toBe(100);
+    expect(desk.ledger.rail.held).toBeGreaterThan(0);
   });
 
   it("redacts credentials in a recorded URL without changing the counts (item 176)", async () => {
@@ -112,20 +127,19 @@ describe("drop ledger: ingest = shown + duplicate + rejected(reason)", () => {
     }
   });
 
-  it("still balances when Okkin is down, and marks items unclassified", async () => {
-    const down = (async () => {
-      throw new Error("connection refused");
-    }) as unknown as typeof fetch;
-    const batch = fixture().map((item, index) => ({ id: `i${index}`, title: item.title, outlet: item.outlet }));
-    const result = await classifyBulk(batch, {}, down, 2);
-    expect(result.ran).toBe(false);
-    expect(result.classified).toBe(0);
-    expect(result.unclassified).toBe(batch.length);
-    expect(result.error).toMatch(/Okkin is down/);
+  it("books a row with no URL as a duplicate row and still balances (accountRows wiring)", async () => {
     resetPermanent();
-    const desk = await buildDesk(fixture(), [], NOW);
-    expect(desk.ledger.reconciled).toBe(true);
-    expect(desk.ledger.shown).toBeGreaterThan(0);
+    const raw = [
+      row({ title: "Russian shelling kills 3 in Kharkiv, Ukraine says", url: "https://www.bbc.co.uk/news/a-kharkiv" }),
+      row({ title: "A linkless row from a broken feed", url: "" }),
+    ];
+    const desk = await buildDesk(raw, [], NOW);
+    // The census now comes from accountRows; a row with no URL cannot be shown
+    // or rejected by identity, so it is booked as a duplicate row (as the old
+    // walk did) and the identity still balances instead of reporting a gap.
+    expectBalanced(desk.ledger, raw.length);
+    expect(desk.ledger.shown).toBe(1);
+    expect(desk.ledger.duplicates).toBe(1);
   });
 
   it("keeps the full source list unique with the widened registry", async () => {

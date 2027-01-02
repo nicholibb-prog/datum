@@ -14,6 +14,11 @@
  *   rejected    the reject pass logged that same identity, with a reason,
  *   duplicates  every further row sharing an identity that was shown/rejected,
  *   lost        nothing claimed it. Listed with outlet and URL, never a count.
+ *
+ * The desk build calls `accountRows` (src/lib/assemble.ts) for its census, so
+ * the identity below is the one that runs, not only the one the unit test
+ * describes. `rejected` is checked before `shown`: a row the reject pass named
+ * is rejected even when another outlet's copy put the same URL on the desk.
  */
 export interface RowKey {
   outlet: string;
@@ -51,11 +56,11 @@ export function accountRows(input: { ingested: RowKey[]; surviving: string[]; re
   const lost: RowKey[] = [];
   for (const [key, amount] of seen) {
     const [outlet, url] = key.split(SEP);
-    if (surviving.has((url ?? "").trim())) {
-      shown += 1;
-      duplicates += amount - 1;
-    } else if (rejectedKeys.has(key)) {
+    if (rejectedKeys.has(key)) {
       rejected += 1;
+      duplicates += amount - 1;
+    } else if (surviving.has((url ?? "").trim())) {
+      shown += 1;
       duplicates += amount - 1;
     } else {
       lost.push({ outlet: outlet ?? "", url: url ?? "" });

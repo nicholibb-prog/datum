@@ -4,7 +4,21 @@ export interface Mention {
   end: number;
 }
 
-const MATCHERS: { re: RegExp; iso3: string }[] = [
+/**
+ * SPEC.md — disputed names are not assigned to one country's polygon by
+ * themselves. These spans are claimed before the country matchers run, so a
+ * headline that only says "South China Sea" names no country (the "china"
+ * inside it is swallowed), while "China claims the South China Sea" still
+ * names China. A disputed name never yields a highlight of its own.
+ */
+export const DISPUTED: RegExp[] = [
+  /\bsouth china sea\b/i,
+  /\beast china sea\b/i,
+  /\bkashmir\b/i,
+  /\bjerusalem\b/i,
+];
+
+export const MATCHERS: { re: RegExp; iso3: string }[] = [
   { re: /\bsouth sudan\b/i, iso3: "SSD" },
   { re: /\bdemocratic republic of the congo|\bdr congo\b|\bdrc\b/i, iso3: "COD" },
   { re: /\bequatorial guinea\b/i, iso3: "GNQ" },
@@ -110,13 +124,25 @@ const MATCHERS: { re: RegExp; iso3: string }[] = [
 ];
 
 export function mentionCountries(title: string): string[] {
+  const disputed: { start: number; end: number }[] = [];
+  for (const re of DISPUTED) {
+    for (const hit of title.matchAll(new RegExp(re.source, re.flags.includes("g") ? re.flags : `${re.flags}g`))) {
+      const start = hit.index ?? 0;
+      disputed.push({ start, end: start + hit[0].length });
+    }
+  }
+  const inDisputed = (start: number, end: number) =>
+    disputed.some((span) => start >= span.start && end <= span.end);
+
   const found: Mention[] = [];
   for (const matcher of MATCHERS) {
     const flags = matcher.re.flags.includes("g") ? matcher.re.flags : `${matcher.re.flags}g`;
     const re = new RegExp(matcher.re.source, flags);
     for (const hit of title.matchAll(re)) {
       const start = hit.index ?? 0;
-      found.push({ iso3: matcher.iso3, start, end: start + hit[0].length });
+      const end = start + hit[0].length;
+      if (inDisputed(start, end)) continue;
+      found.push({ iso3: matcher.iso3, start, end });
     }
   }
   found.sort((a, b) => b.end - b.start - (a.end - a.start) || a.start - b.start);

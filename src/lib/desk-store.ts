@@ -58,11 +58,22 @@ export function lastPublishedAt(): number | null {
 }
 
 export interface WarmSnapshot {
-  snapshot: Snapshot;
+  /**
+   * The desk, or null when the flight this read joined was a publish: the one
+   * flight slot is shared by desk builds (resolve a Snapshot) and publishes
+   * (resolve void), and a join cannot know which it got. The type says so, so
+   * every caller has to handle the void case instead of casting it away.
+   */
+  snapshot: Snapshot | null;
   /** True when the caller got a fresh build; false for a re-used warm copy. */
   built: boolean;
   /** Build time for a cold request; 0 when served warm. */
   coldMs: number;
+}
+
+/** A flight result is a desk only when it carries an events array. */
+export function isSnapshotValue(value: unknown): value is Snapshot {
+  return typeof value === "object" && value != null && Array.isArray((value as { events?: unknown }).events);
 }
 
 /**
@@ -90,7 +101,11 @@ export async function readDesk(key: string, build: () => Snapshot | Promise<Snap
       return { snapshot: state.snap, built: false, coldMs: 0 };
     }
   }
-  if (state.flight) return { snapshot: (await state.flight) as Snapshot, built: true, coldMs: 0 };
+  if (state.flight) {
+    // The joined flight may be a publish (void), never assume it is a desk.
+    const joined: unknown = await state.flight;
+    return { snapshot: isSnapshotValue(joined) ? joined : null, built: true, coldMs: 0 };
+  }
   const started = Date.now();
   // The flight is registered synchronously so callers arriving during the
   // first tick join it instead of starting a second build.

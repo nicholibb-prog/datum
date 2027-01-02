@@ -2,8 +2,8 @@
 /**
  * Item: the desk failed silently. The cheap triage lane answered nothing for
  * 27 h; four feeds were dead for days; nothing wrote a line an operator would
- * see. This script is called by the supervisor every minute, reads the two
- * cheap JSON routes, and appends one ALERT line on a transition (not per probe).
+ * see. Called every minute (by a scheduled task), it reads the two cheap JSON
+ * routes, and prints one ALERT line on a transition (not per probe).
  *
  *   node scripts/datum-alert.mjs [baseUrl] [stateFile]
  *
@@ -13,6 +13,8 @@
 import { readFileSync, writeFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+
+import "./load-env.mjs";
 
 /** Three consecutive bad checks (about three minutes) before a line. */
 export const STRIKES = 3;
@@ -32,7 +34,8 @@ export const DESK_STALE_MS = 10 * 60_000;
  */
 export function evaluate(now, prev = {}) {
   const feedStrikes = now.feedsFailed > FEED_FAIL_LIMIT ? (prev.feedStrikes ?? 0) + 1 : 0;
-  const laneBad = Boolean(now.triageError) && (now.triageClassified ?? 0) === 0;
+  // Set only while the lane in use is down, also when the local model fills in.
+  const laneBad = Boolean(now.triageError);
   const laneStrikes = laneBad ? (prev.laneStrikes ?? 0) + 1 : 0;
   const deskBad = now.deskWarm === false || (now.deskAgeMs ?? 0) > DESK_STALE_MS;
   const deskStrikes = deskBad ? (prev.deskStrikes ?? 0) + 1 : 0;
@@ -51,7 +54,7 @@ export function evaluate(now, prev = {}) {
 
   if (!laneAlert && laneStrikes >= STRIKES) {
     laneAlert = true;
-    alerts.push(`ALERT triage: ${now.triageError} (classified 0)`);
+    alerts.push(`ALERT triage: ${now.triageError}`);
   } else if (laneAlert && laneStrikes === 0) {
     laneAlert = false;
     alerts.push(`OK triage: lane classifying again (model ${now.triageModel ?? "unknown"})`);
@@ -70,13 +73,20 @@ export function evaluate(now, prev = {}) {
 }
 
 async function readJson(url) {
-  const response = await fetch(url, { signal: AbortSignal.timeout(4_000) });
+  // R-05: /api/health answers the full detail only to a token holder or a
+  // loopback caller; /api/triage/status is gated like every other API. This
+  // script runs on the host, so pass the token when one is configured.
+  const token = (process.env.DASH_TOKEN ?? "").trim();
+  const response = await fetch(url, {
+    signal: AbortSignal.timeout(4_000),
+    headers: token ? { "x-datum-token": token } : undefined,
+  });
   if (!response.ok) throw new Error(`${url} -> ${response.status}`);
   return response.json();
 }
 
 async function main() {
-  const base = (process.argv[2] ?? "http://127.0.0.1:43123").replace(/\/$/, "");
+  const base = (process.argv[2] ?? `http://127.0.0.1:${(process.env.PORT ?? "").trim() || "43123"}`).replace(/\/$/, "");
   const stateFile = process.argv[3] ?? "data/datum-alert-state.json";
   let prev = {};
   try {
@@ -91,7 +101,6 @@ async function main() {
       feedsFailed: Array.isArray(health.feedsFailed) ? health.feedsFailed.length : 0,
       feedIds: Array.isArray(health.feedsFailed) ? health.feedsFailed : [],
       triageError: triage.error ?? null,
-      triageClassified: triage.classified ?? 0,
       triageModel: triage.model ?? null,
       deskWarm: health.warm === true,
       deskAgeMs: typeof health.ageMs === "number" ? health.ageMs : null,

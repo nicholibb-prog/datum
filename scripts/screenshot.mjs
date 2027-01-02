@@ -24,10 +24,11 @@ const arg = (name, fallback) => {
   return i >= 0 && args[i + 1] ? args[i + 1] : fallback;
 };
 const base = arg("base", "http://127.0.0.1:43123");
-const out = arg("out", "/home/oc/geo-t2390/out");
+const out = arg("out", "e2e/artifacts");
 
 await mkdir(out, { recursive: true });
 const browser = await chromium.launch({
+  executablePath: (process.env.DATUM_CHROMIUM ?? "").trim() || undefined,
   args: ["--enable-unsafe-swiftshader", "--use-gl=angle", "--use-angle=swiftshader", "--ignore-gpu-blocklist"],
 });
 

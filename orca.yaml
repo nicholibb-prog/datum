@@ -1,0 +1,8 @@
+# Orca reads this when it makes a new workspace for Datum.
+scripts:
+  setup: npm ci
+setupAgentStartupPolicy: wait-for-setup
+commands:
+  - name: Start Datum
+    command: npm run dev
+    port: 43123

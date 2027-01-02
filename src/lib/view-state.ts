@@ -23,11 +23,18 @@ export interface ViewState {
 
 export const DEFAULT_VIEW: ViewState = { desk: "all", query: "", mustOnly: false, physical: false };
 
+/**
+ * The URL is the only copy of the filter, so it is capped in one place. A longer
+ * query would be written in full and silently cut to 200 on the next reload,
+ * which changes the rows the desk shows without the operator touching anything.
+ */
+export const QUERY_MAX = 200;
+
 /** Query string for the view, or "" for the default desk. */
 export function viewSearch(view: ViewState, deskIds: string[] = []): string {
   const params = new URLSearchParams();
   if (view.desk !== "all" && (deskIds.length === 0 || deskIds.includes(view.desk))) params.set("desk", view.desk);
-  if (view.query.trim()) params.set("q", view.query.trim());
+  if (view.query.trim()) params.set("q", view.query.trim().slice(0, QUERY_MAX));
   if (view.mustOnly) params.set("must", "1");
   if (view.physical) params.set("physical", "1");
   const text = params.toString();
@@ -43,11 +50,46 @@ export function parseViewSearch(search: string, deskIds: string[] = []): ViewSta
   }
   const desk = params.get("desk") ?? "all";
   return {
-    desk: desk === "all" || deskIds.includes(desk) ? desk : "all",
-    query: (params.get("q") ?? "").slice(0, 200),
+    // Symmetric with viewSearch: with no list to check against, a desk in the
+    // address bar is kept instead of being dropped on reload. Callers that pass
+    // the desk list still get the defensive reset.
+    desk: desk === "all" || deskIds.length === 0 || deskIds.includes(desk) ? desk : "all",
+    query: (params.get("q") ?? "").slice(0, QUERY_MAX),
     mustOnly: params.get("must") === "1",
     physical: params.get("physical") === "1",
   };
+}
+
+/**
+ * The address bar after a view change, or null when it already agrees. The
+ * restore tick normalises the URL through here too, so the first keystroke is
+ * written instead of being mistaken for the restore's own echo (W02b): the old
+ * "skip the first effect" guard dropped it whenever the page loaded bare.
+ */
+export function viewUrl(pathname: string, search: string, hash: string, view: ViewState, deskIds: string[] = []): string | null {
+  const next = viewSearch(view, deskIds);
+  const current = search === "?" ? "" : search;
+  if (current === next) return null;
+  return `${pathname}${next}${hash}`;
+}
+
+/**
+ * Escape in the filter clears it and stops there. An empty filter returns null so
+ * Escape falls through to the open shell, which is the only other thing Escape
+ * means on this screen.
+ */
+export function viewAfterEscape(view: ViewState): ViewState | null {
+  if (view.query === "") return null;
+  return { ...view, query: "" };
+}
+
+/**
+ * A desk chip is a toggle button (`aria-pressed`): pressing the pressed chip has
+ * to release it back to all desks, or the pressed state can never be turned off
+ * from the chip itself.
+ */
+export function nextDesk(current: string, id: string): string {
+  return current === id ? "all" : id;
 }
 
 /** `#nest=<encoded JSON>`; "" when no shell is open. */
